@@ -156,7 +156,7 @@ public static partial class TutorialGuide
             element.Y = at.Y;
     }
 
-    /// <summary>Scrolls the Scene to an area when it is not already in view (zoom unchanged).</summary>
+    /// <summary>Keep the whole guide visible, including the handles around it.</summary>
     private static void Look(Avalonia.Rect area)
     {
         if (Scene() is not SceneView view || view.Bounds.Width <= 0)
@@ -164,7 +164,9 @@ public static partial class TutorialGuide
         var view1 = view.ScreenToLevel(new Avalonia.Point(40, 40));
         var view2 = view.ScreenToLevel(new Avalonia.Point(view.Bounds.Width - 40, view.Bounds.Height - 40));
         var visible = new Avalonia.Rect(view1, view2).Normalize();
-        if (!visible.Contains(area.TopLeft) || !visible.Contains(area.BottomRight))
+        if (area.Width > visible.Width || area.Height > visible.Height)
+            view.FrameRect(area);
+        else if (!visible.Contains(area.TopLeft) || !visible.Contains(area.BottomRight))
             view.CenterOn(area.Center);
     }
 
@@ -201,6 +203,16 @@ public static partial class TutorialGuide
         {
             step.Section = section;
             steps.Add(step);
+        }
+
+        void AddPlacement(TutorialStep step, ElementType type, bool pickAsset = false)
+        {
+            var pick = steps[^1];
+            var choose = pickAsset ? steps[^2] : pick;
+            if (pickAsset)
+                pick.RetryFrom = () => IsElement(type) ? null : choose;
+            step.RetryFrom = () => pick.Done?.Invoke() == true ? null : pick;
+            Add(step);
         }
 
         // ---------------- Project Selection ----------------
@@ -242,7 +254,7 @@ public static partial class TutorialGuide
         });
 
         Add(Info("Project details",
-            "These are your project's details.\n\nClick the picture to give it a thumbnail. You can change the name, author and description any time.",
+            "This panel shows the project's thumbnail, name, author and description. You can edit them after the tutorial.",
             () => Many(Named("DetailsPanel"))));
 
         Add(Act("Open the project",
@@ -385,7 +397,7 @@ public static partial class TutorialGuide
             "First, the runner needs somewhere to start.\n\nClick Spawn.",
             () => IsElement(ElementType.Spawn) && Editor?.PlacementType == ElementType.Spawn,
             () => Many(ElementButton(ElementType.Spawn))));
-        Add(new TutorialStep
+        AddPlacement(new TutorialStep
         {
             Title = "Place the spawn",
             Text = "Click the marked spot in the Scene to place it.",
@@ -406,7 +418,7 @@ public static partial class TutorialGuide
                 Finish(spawn);
                 return true;
             },
-        });
+        }, ElementType.Spawn);
         Add(Info("The spawn point",
             "That's the spawn point.\n\nThe runner appears here when the level starts.",
             () => Many(Scene())));
@@ -453,7 +465,7 @@ public static partial class TutorialGuide
             "Next, the camera.\n\nClick Camera.",
             () => IsElement(ElementType.Camera) && Editor?.PlacementType == ElementType.Camera,
             () => Many(ElementButton(ElementType.Camera))));
-        Add(new TutorialStep
+        AddPlacement(new TutorialStep
         {
             Title = "Place the camera",
             Text = "Click the marked spot to place it.",
@@ -474,7 +486,7 @@ public static partial class TutorialGuide
                 Finish(camera);
                 return true;
             },
-        });
+        }, ElementType.Camera);
         Add(new TutorialStep
         {
             Title = "The Game view",
@@ -500,7 +512,7 @@ public static partial class TutorialGuide
         Add(new TutorialStep
         {
             Title = "Images",
-            Text = "Pictures go into a level as Images.\n\nClick Images.",
+            Text = "Click Image on the Element Bar to browse textures.",
             Interactive = true,
             Targets = () => Many(ElementButton(ElementType.Image)),
             Enter = () => Editor?.ProjectWindow.SetTutorialFilter(
@@ -512,7 +524,7 @@ public static partial class TutorialGuide
             "The Project window shows your textures. We've hidden all but one for now.\n\nClick v_bg.",
             () => Editor is { } e && string.Equals(e.ProjectWindow.SelectedItem?.Texture?.Name, BackgroundTexture, StringComparison.OrdinalIgnoreCase) && e.PlacementType == ElementType.Image,
             () => Many(ProjectWindow())));
-        Add(new TutorialStep
+        AddPlacement(new TutorialStep
         {
             Title = "Place the background",
             Text = "Click anywhere in the Scene to place it.",
@@ -529,7 +541,7 @@ public static partial class TutorialGuide
                 return true;
             },
             Leave = ClearFilters,
-        });
+        }, ElementType.Image, pickAsset: true);
         Add(new TutorialStep
         {
             Title = "Layers",
@@ -559,10 +571,10 @@ public static partial class TutorialGuide
             () => IsElement(ElementType.Platform),
             () => Many(ElementButton(ElementType.Platform))));
         Add(Act("Pick a style",
-            "Platforms come in three styles: rough, smooth and block.\n\nClick rough.",
+            "Choose Rough in the Project window. You can try Smooth and Block later.",
             () => Editor is { } e && e.ProjectWindow.SelectedItem?.PlatformSurface == PlatformSurfaceType.Rough && e.PlacementType == ElementType.Platform,
             () => Many(ProjectWindow())));
-        Add(new TutorialStep
+        AddPlacement(new TutorialStep
         {
             Title = "Place the platform",
             Text = "Click in the Scene to place it.\n\nYou can also drag to draw it at the size you want.",
@@ -577,7 +589,7 @@ public static partial class TutorialGuide
                 Finish(platform);
                 return true;
             },
-        });
+        }, ElementType.Platform, pickAsset: true);
 
         // Tools, with the platform kept selected.
         Section("Tools");
@@ -595,6 +607,7 @@ public static partial class TutorialGuide
         }
         void Drag(string title, string text, Func<int> counter)
         {
+            var tool = steps[^1];
             Add(new TutorialStep
             {
                 Title = title,
@@ -604,10 +617,11 @@ public static partial class TutorialGuide
                 Enter = () => _signal = counter(),
                 Tick = () => KeepSelected(_platform),
                 Done = () => counter() > _signal,
+                RetryFrom = () => tool.Done?.Invoke() == true ? null : tool,
             });
         }
         Tool("The Move tool", "Tools change what dragging does.\n\nPick the Move tool (or press Q).", EditorTool.Move, "MoveTool");
-        Drag("Move it", "Drag.", () => TutorialSignals.MoveDrags);
+        Drag("Move it", "Use the Move tool (Q). Drag the selected platform in the Scene, then release the mouse button.", () => TutorialSignals.MoveDrags);
         Tool("The Scale tool", "Now the Scale tool (or press E).", EditorTool.Scale, "ScaleTool");
         Drag("Scale it", "Drag to stretch the platform.", () => TutorialSignals.ScaleDrags);
         Tool("The Rect tool", "Last one: the Rect tool (or press T).", EditorTool.Rect, "RectTool");
@@ -654,7 +668,7 @@ public static partial class TutorialGuide
         Add(new TutorialStep
         {
             Title = "Objects",
-            Text = "Ready-made pieces like obstacles and buildings are Objects.\n\nClick Objects.",
+            Text = "Click Object on the Element Bar to browse ready-made obstacles and buildings.",
             Interactive = true,
             Targets = () => Many(ElementButton(ElementType.Object)),
             Enter = () => Editor?.ProjectWindow.SetTutorialFilter(
@@ -666,7 +680,7 @@ public static partial class TutorialGuide
             "Objects are stored in XML files, listed on the left. The right side shows what's inside.\n\nClick SmallPipeT.",
             () => Editor is { } e && e.ProjectWindow.SelectedItem?.Label == ObstacleName && e.PlacementType == ElementType.Object,
             () => Many(ProjectWindow())));
-        Add(new TutorialStep
+        AddPlacement(new TutorialStep
         {
             Title = "Place the obstacle",
             Text = "Click the marked spot to place it.",
@@ -689,13 +703,14 @@ public static partial class TutorialGuide
                 return true;
             },
             Leave = ClearFilters,
-        });
+        }, ElementType.Object, pickAsset: true);
         Add(new TutorialStep
         {
             Title = "Snapping",
-            Text = "It's floating! Snapping puts it right on the ground.\n\nHold C and point at the pipe: its corners light up. Drag a bottom corner onto the platform, into the orange box, and let go.",
+            Text = "Point at the pipe in the Scene, then hold C. Drag a highlighted bottom corner onto the platform inside the orange box. Release the mouse button first, then C.",
             Interactive = true,
             Targets = () => Many(Scene()),
+            Tick = () => KeepSelected(_obstacle),
             // The pipe's own outline, at the spot where it should land.
             Guides = () => _obstacle == null
                 ? Array.Empty<SceneGuide>()
@@ -736,7 +751,7 @@ public static partial class TutorialGuide
             "Click Bonus.",
             () => Editor is { } e && e.ProjectWindow.SelectedItem?.Label == "Bonus" && e.PlacementType == ElementType.Item,
             () => Many(ProjectWindow())));
-        Add(new TutorialStep
+        AddPlacement(new TutorialStep
         {
             Title = "Place the bonus",
             Text = "Click the marked spot to place it.",
@@ -758,7 +773,7 @@ public static partial class TutorialGuide
                 return true;
             },
             Leave = ClearFilters,
-        });
+        }, ElementType.Item, pickAsset: true);
         Add(Free("Put it in the way",
             "Feel free to move it, as long as the runner will run through it.\n\nClick Next when you're done.",
             () => Many(Scene(), Named("MoveTool"), Named("RotateTool"), Named("ScaleTool"), Named("RectTool"))));
@@ -774,10 +789,10 @@ public static partial class TutorialGuide
             "Click Trigger.",
             () => IsElement(ElementType.Trigger) && Editor?.PlacementType == ElementType.Trigger,
             () => Many(ElementButton(ElementType.Trigger))));
-        Add(new TutorialStep
+        AddPlacement(new TutorialStep
         {
             Title = "Place the trigger",
-            Text = "Drag in the Scene to draw the trigger over the orange box.",
+            Text = "Drag across the orange box to draw a trigger. The tutorial will fit it to the box so the runner passes through it.",
             Interactive = true,
             Targets = () => Many(Scene()),
             Guides = () => new[] { new SceneGuide(Box: TriggerBox) },
@@ -790,16 +805,19 @@ public static partial class TutorialGuide
             {
                 if (Placed<TriggerElement>() is not { } trigger)
                     return false;
+                PlaceAt(trigger, TriggerBox.TopLeft);
+                trigger.Width = TriggerBox.Width;
+                trigger.Height = TriggerBox.Height;
                 _trigger = trigger;
                 _triggerName = trigger.Name;
                 Finish(trigger);
                 return true;
             },
-        });
+        }, ElementType.Trigger);
         Add(new TutorialStep
         {
             Title = "Name it",
-            Text = "Give the trigger a name in the Inspector. Anything works.\n\nPress Enter when you're done.",
+            Text = "In the Inspector, change the trigger name to FollowRunner and press Enter.",
             Interactive = true,
             Targets = () => Many(Inspector()),
             Tick = () => KeepSelected(_trigger),
@@ -870,10 +888,13 @@ public static partial class TutorialGuide
         // ---------------- Level Settings ----------------
         Section("Level Settings");
 
+        LevelSettingsViewModel? settings = null;
+        ThumbnailCaptureViewModel? capture = null;
         Add(Act("Level Settings",
             "Almost there. Some settings apply to the whole level.\n\nClick Level Settings.",
-            () => OpenDialog<LevelSettingsViewModel>() != null,
+            () => (settings = OpenDialog<LevelSettingsViewModel>()) != null,
             () => Many(ByCommand(Editor?.OpenLevelSettingsCommand))));
+        var openSettings = steps[^1];
         Add(Info("Level Settings",
             "This is where the level's thumbnail, music, coins and characters live.",
             null, dialog: true));
@@ -897,9 +918,10 @@ public static partial class TutorialGuide
             dialog: true));
         Add(Act("A thumbnail",
             "Every level gets a thumbnail for the level list.\n\nClick Capture from Scene…",
-            () => OpenDialog<ThumbnailCaptureViewModel>() != null,
+            () => (capture = OpenDialog<ThumbnailCaptureViewModel>()) != null,
             () => Many(ByCommand(OpenDialog<LevelSettingsViewModel>()?.CaptureThumbnailCommand, dialog: true)),
             dialog: true));
+        var openCapture = steps[^1];
         Add(new TutorialStep
         {
             Title = "Capture",
@@ -908,13 +930,18 @@ public static partial class TutorialGuide
             Dimmed = false,
             InDialog = true,
             CardTopLeft = true,
-            Done = () => OpenDialog<ThumbnailCaptureViewModel>() == null,
+            Done = () => OpenDialog<ThumbnailCaptureViewModel>() == null && capture?.Result is { IsCompletedSuccessfully: true, Result: true },
+            RetryFrom = () => OpenDialog<LevelSettingsViewModel>() == null ? openSettings
+                : OpenDialog<ThumbnailCaptureViewModel>() == null ? openCapture : null,
         });
         Add(Act("Apply",
             "Click Apply to close Level Settings.",
-            () => OpenDialog<LevelSettingsViewModel>() == null,
+            () => OpenDialog<LevelSettingsViewModel>() == null && settings?.Result is { IsCompletedSuccessfully: true, Result: not null },
             () => Many(ByCommand(OpenDialog<LevelSettingsViewModel>()?.ApplyCommand, "accent", dialog: true)),
             dialog: true));
+
+        foreach (var step in steps.Where(s => s.InDialog))
+            step.RetryFrom ??= () => OpenDialog<LevelSettingsViewModel>() == null ? openSettings : null;
 
         // ---------------- Save ----------------
         Section("Finishing Up");
@@ -924,7 +951,7 @@ public static partial class TutorialGuide
             Title = "Save",
             Text = "Last step: save your level.\n\nOpen the File menu and choose Save, or press Ctrl+S.",
             Interactive = true,
-            Targets = () => Many(Find<MenuItem>(m => m.Header as string == Loc.T("_File"))),
+            Targets = () => Many(ByCommand(Editor?.SaveCommand, "tool"), Find<MenuItem>(m => m.Header as string == Loc.T("_File"))),
             Enter = () => _signal = TutorialSignals.Saves,
             Done = () => TutorialSignals.Saves > _signal,
         });

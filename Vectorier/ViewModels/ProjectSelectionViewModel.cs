@@ -39,7 +39,19 @@ public sealed partial class ProjectItemViewModel : ObservableObject
 public sealed partial class ProjectSelectionViewModel : ViewModelBase, IScreen
 {
     private ProjectService Projects => AppServices.Projects;
-    private bool _loadingDetails;
+    [ObservableProperty] private bool _loadingDetails;
+    private int _detailsRevision;
+    private int _thumbnailRevision;
+    private Task _pendingSave = Task.CompletedTask;
+    private (ProjectDetails Details, string Author, string Description)? _unsaved;
+    [ObservableProperty] private bool _canEditMetadata;
+
+    private sealed class ProjectDetails(ProjectItemViewModel item, string author, string description)
+    {
+        public ProjectItemViewModel Item { get; } = item;
+        public string Author = author;
+        public string Description = description;
+    }
 
     public ProjectSelectionViewModel()
     {
@@ -67,8 +79,7 @@ public sealed partial class ProjectSelectionViewModel : ViewModelBase, IScreen
     [ObservableProperty] private string? _busyText;
     [ObservableProperty] private bool _isEmpty;
 
-    private string _savedAuthor = string.Empty;
-    private string _savedDescription = string.Empty;
+    private ProjectDetails? _details;
 
     public bool CanShowInExplorer => AppServices.Platform.CanShowInExplorer;
     public string RootDisplay => AppServices.FileSystem.RootDisplayName;
@@ -76,6 +87,13 @@ public sealed partial class ProjectSelectionViewModel : ViewModelBase, IScreen
     public async Task<bool> CanCloseAsync()
     {
         await CommitAllAsync();
+        while (_unsaved is { } draft)
+        {
+            var choice = await AppServices.Dialogs.AskSaveChangesAsync(draft.Details.Item.Name);
+            if (choice != SaveChoice.Save)
+                return choice == SaveChoice.DontSave;
+            await (_pendingSave = SaveDetailsAsync(_pendingSave, draft.Details, draft.Author, draft.Description));
+        }
         return true;
     }
 
@@ -97,40 +115,81 @@ public sealed partial class ProjectSelectionViewModel : ViewModelBase, IScreen
 
     async partial void OnSelectedProjectChanged(ProjectItemViewModel? oldValue, ProjectItemViewModel? newValue)
     {
-        if (oldValue != null)
-            await CommitMetadataAsync(oldValue.Project);
-        await LoadDetailsAsync();
-    }
-
-    private async Task LoadDetailsAsync()
-    {
-        _loadingDetails = true;
+        int revision = ++_detailsRevision;
+        var save = oldValue == null ? _pendingSave : CommitMetadataAsync(oldValue.Project);
+        _details = null;
+        CanEditMetadata = false;
+        LoadingDetails = true;
+        NameError = null;
+        EditName = newValue?.Name ?? string.Empty;
+        Author = Description = string.Empty;
+        Thumbnail = null;
         try
         {
-            NameError = null;
-            var item = SelectedProject;
-            if (item == null)
-            {
-                Thumbnail = null;
-                EditName = Author = Description = string.Empty;
+            await save;
+            if (revision != _detailsRevision)
                 return;
-            }
 
-            EditName = item.Name;
-            Author = _savedAuthor = (await Projects.ReadTextAsync(item.Project, ProjectService.AuthorFile)).Trim();
-            Description = _savedDescription = await Projects.ReadTextAsync(item.Project, ProjectService.DescriptionFile);
-            string? thumb = await Projects.FindThumbnailAsync(item.Project);
-            Thumbnail = thumb == null ? null : await ImageLoader.LoadAsync(AppServices.FileSystem, thumb, 960);
+            if (_unsaved is { } draft)
+            {
+                var item = ProjectList.FirstOrDefault(p => p.Name == draft.Details.Item.Name);
+                if (item != null && item != newValue)
+                {
+                    await Task.Yield();
+                    if (revision == _detailsRevision)
+                        SelectedProject = item;
+                    return;
+                }
+                if (item != null)
+                {
+                    _details = new ProjectDetails(item, draft.Details.Author, draft.Details.Description);
+                    Author = draft.Author;
+                    Description = draft.Description;
+                    CanEditMetadata = true;
+                    return;
+                }
+            }
+            if (newValue == null)
+                return;
+            var project = newValue.Project;
+            string author = (await Projects.ReadTextAsync(project, ProjectService.AuthorFile)).Trim();
+            string description = await Projects.ReadTextAsync(project, ProjectService.DescriptionFile);
+            if (revision != _detailsRevision)
+                return;
+
+            Author = author;
+            Description = description;
+            _details = new ProjectDetails(newValue, author, description);
+            CanEditMetadata = true;
+            LoadingDetails = false;
+            await LoadThumbnailAsync(newValue);
+        }
+        catch (Exception ex)
+        {
+            if (revision == _detailsRevision)
+                await AppServices.Dialogs.ShowMessageAsync(Loc.T("Project"), ex.Message, MessageKind.Error);
         }
         finally
         {
-            _loadingDetails = false;
+            if (revision == _detailsRevision)
+                LoadingDetails = false;
         }
+    }
+
+    private async Task LoadThumbnailAsync(ProjectItemViewModel item)
+    {
+        int revision = ++_thumbnailRevision;
+        string? thumb = await Projects.FindThumbnailAsync(item.Project);
+        var image = thumb == null ? null : await ImageLoader.LoadAsync(AppServices.FileSystem, thumb, 960);
+        if (item == SelectedProject && revision == _thumbnailRevision)
+            Thumbnail = image;
+        else
+            image?.Dispose();
     }
 
     partial void OnEditNameChanged(string value)
     {
-        if (_loadingDetails || SelectedProject == null)
+        if (LoadingDetails || SelectedProject == null)
             return;
         NameError = value == SelectedProject.Name ? null : ProjectService.ValidateName(value);
     }
@@ -142,7 +201,7 @@ public sealed partial class ProjectSelectionViewModel : ViewModelBase, IScreen
     public async Task CommitNameAsync()
     {
         var item = SelectedProject;
-        if (item == null || _loadingDetails)
+        if (item == null || LoadingDetails)
             return;
 
         string newName = EditName.Trim();
@@ -161,6 +220,8 @@ public sealed partial class ProjectSelectionViewModel : ViewModelBase, IScreen
         if (error != null)
         {
             await AppServices.Dialogs.ShowMessageAsync(Loc.T("Rename Project"), error, MessageKind.Warning);
+            if (item != SelectedProject)
+                return;
             EditName = item.Name;
             NameError = null;
             return;
@@ -169,52 +230,64 @@ public sealed partial class ProjectSelectionViewModel : ViewModelBase, IScreen
         try
         {
             await CommitMetadataAsync(item.Project);
+            if (_unsaved != null)
+                return;
             item.Project = await Projects.RenameAsync(item.Project, newName);
-            EditName = item.Name;
-            NameError = null;
+            if (item == SelectedProject)
+            {
+                EditName = item.Name;
+                NameError = null;
+            }
         }
         catch (Exception ex)
         {
             await AppServices.Dialogs.ShowMessageAsync(Loc.T("Rename Project"), Loc.T("The project could not be renamed:\n") + ex.Message, MessageKind.Error);
-            EditName = item.Name;
+            if (item == SelectedProject)
+                EditName = item.Name;
         }
     }
 
     [RelayCommand]
     public async Task CommitAuthorAsync()
     {
-        if (SelectedProject != null && !_loadingDetails)
+        if (SelectedProject != null && !LoadingDetails)
             await CommitMetadataAsync(SelectedProject.Project);
     }
 
-    private async Task CommitMetadataAsync(ProjectInfo project)
+    private Task CommitMetadataAsync(ProjectInfo project)
     {
+        if (_details == null || _details.Item.Project != project)
+            return _pendingSave;
+
+        // Focus loss and switching projects can both save the same fields.
+        return _pendingSave = SaveDetailsAsync(_pendingSave, _details, Author.Trim(), Description);
+    }
+
+    private async Task SaveDetailsAsync(Task previous, ProjectDetails details, string author, string description)
+    {
+        await previous;
         try
         {
-            string author = Author.Trim();
-            if (author != _savedAuthor)
+            if (author != details.Author)
             {
-                await Projects.WriteTextAsync(project, ProjectService.AuthorFile, author);
-                _savedAuthor = author;
+                await Projects.WriteTextAsync(details.Item.Project, ProjectService.AuthorFile, author);
+                details.Author = author;
             }
-            if (Description != _savedDescription)
+            if (description != details.Description)
             {
-                await Projects.WriteTextAsync(project, ProjectService.DescriptionFile, Description);
-                _savedDescription = Description;
+                await Projects.WriteTextAsync(details.Item.Project, ProjectService.DescriptionFile, description);
+                details.Description = description;
             }
+            _unsaved = null;
         }
         catch (Exception ex)
         {
+            _unsaved = (details, author, description);
             await AppServices.Dialogs.ShowMessageAsync(Loc.T("Project"), Loc.T("The project details could not be saved:\n") + ex.Message, MessageKind.Error);
         }
     }
 
-    private async Task CommitAllAsync()
-    {
-        if (SelectedProject == null)
-            return;
-        await CommitMetadataAsync(SelectedProject.Project);
-    }
+    private Task CommitAllAsync() => SelectedProject == null ? _pendingSave : CommitMetadataAsync(SelectedProject.Project);
 
     [RelayCommand(CanExecute = nameof(HasSelection))]
     private async Task ChangeThumbnailAsync()
@@ -241,8 +314,8 @@ public sealed partial class ProjectSelectionViewModel : ViewModelBase, IScreen
         try
         {
             await Projects.SetThumbnailAsync(item.Project, png);
-            string? thumb = await Projects.FindThumbnailAsync(item.Project);
-            Thumbnail = thumb == null ? null : await ImageLoader.LoadAsync(AppServices.FileSystem, thumb, 960);
+            if (item == SelectedProject)
+                await LoadThumbnailAsync(item);
         }
         catch (Exception ex)
         {
@@ -288,10 +361,15 @@ public sealed partial class ProjectSelectionViewModel : ViewModelBase, IScreen
 
         await RunBusyAsync(Loc.T("Deleting project…"), async _ =>
         {
-            _loadingDetails = true;
-            SelectedProject = null;
-            _loadingDetails = false;
+            await _pendingSave;
+            if (item == SelectedProject)
+            {
+                _details = null;
+                SelectedProject = null;
+            }
             await Projects.DeleteAsync(item.Project);
+            if (_unsaved?.Details.Item == item)
+                _unsaved = null;
             await RefreshAsync();
         }, Loc.T("The project could not be deleted"));
     }
@@ -306,6 +384,8 @@ public sealed partial class ProjectSelectionViewModel : ViewModelBase, IScreen
         await RunBusyAsync(Loc.T("Duplicating project…"), async progress =>
         {
             await CommitMetadataAsync(item.Project);
+            if (_unsaved != null)
+                return;
             var copy = await Projects.DuplicateAsync(item.Project, progress);
             await RefreshAsync();
             SelectedProject = ProjectList.FirstOrDefault(p => p.Name == copy.Name);
@@ -362,6 +442,8 @@ public sealed partial class ProjectSelectionViewModel : ViewModelBase, IScreen
         await RunBusyAsync(Loc.T("Publishing project…"), async progress =>
         {
             await CommitMetadataAsync(item.Project);
+            if (_unsaved != null)
+                return;
             await Projects.PublishAsync(item.Project, destination, progress);
             BusyText = null;
             await AppServices.Dialogs.ShowMessageAsync(Loc.T("Publish Project"), Loc.F("'{0}' was published to:\n{1}", item.Name, local ?? destination.Name));
@@ -382,7 +464,8 @@ public sealed partial class ProjectSelectionViewModel : ViewModelBase, IScreen
         if (item == null)
             return;
         await CommitMetadataAsync(item.Project);
-        AppServices.Shell.Show(new ProjectManagerViewModel(item.Project));
+        if (_unsaved == null && item == SelectedProject)
+            AppServices.Shell.Show(new ProjectManagerViewModel(item.Project));
     }
 
     [RelayCommand]

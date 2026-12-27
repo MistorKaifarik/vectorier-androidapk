@@ -161,9 +161,14 @@ public partial class SceneRenderer
     {
         var m = viewport.LevelToScreen(GroupFor(element));
         var o = element.ParentWorldPosition;
-        Point[] corners = element is ObjectElement obj
-            ? new[] { obj.GetLocalBounds().TopLeft, obj.GetLocalBounds().TopRight, obj.GetLocalBounds().BottomRight, obj.GetLocalBounds().BottomLeft }
-            : element.GetLocalCorners();
+        Point[] corners;
+        if (element is ObjectElement obj)
+        {
+            var bounds = obj.GetLocalBounds();
+            corners = new[] { bounds.TopLeft, bounds.TopRight, bounds.BottomRight, bounds.BottomLeft };
+        }
+        else
+            corners = element.GetLocalCorners();
         return corners.Select(c => new Point(c.X + o.X, c.Y + o.Y).Transform(m)).ToArray();
     }
 

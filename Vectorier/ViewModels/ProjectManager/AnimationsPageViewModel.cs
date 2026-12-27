@@ -142,8 +142,15 @@ public sealed partial class AnimationsPageViewModel : PmPageViewModel
             return;
         if (!await AppServices.Dialogs.ConfirmAsync(Loc.T("Delete Animations"), Loc.F("Delete {0} animation file(s)?", selected.Count), Loc.T("Delete"), Loc.T("Cancel"), MessageKind.Warning))
             return;
-        foreach (var name in selected)
-            await AppServices.FileSystem.DeleteFileAsync(VPath.Combine(DataFolder, name));
-        await LoadAsync();
+        try
+        {
+            foreach (var name in selected)
+                await AppServices.FileSystem.DeleteFileAsync(VPath.Combine(DataFolder, name));
+        }
+        catch (Exception ex)
+        {
+            await ShowErrorAsync(Loc.T("Delete"), ex);
+        }
+        await ReloadAsync();
     }
 }

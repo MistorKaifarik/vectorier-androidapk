@@ -12,7 +12,7 @@ public partial class LevelsPageView : UserControl
         InitializeComponent();
         LevelList.DoubleTapped += (_, e) =>
         {
-            if (DataContext is LevelsPageViewModel vm && vm.SelectedItem != null &&
+            if (!Services.Tutorial.TutorialGuide.IsActive && DataContext is LevelsPageViewModel vm && vm.SelectedItem != null &&
                 (e.Source as Control)?.FindAncestorOfType<ListBoxItem>(includeSelf: true) != null)
                 vm.OpenInEditor();
         };

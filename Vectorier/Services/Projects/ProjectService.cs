@@ -218,10 +218,6 @@ public sealed class ProjectService
     }
 
     /// <summary>Replaces the thumbnail with a cropped PNG (thumbnail.png; other thumbnail extensions are removed).</summary>
-    public async Task SetThumbnailAsync(ProjectInfo project, byte[] png)
-    {
-        foreach (var ext in ThumbnailExtensions)
-            await _fs.DeleteFileAsync(VPath.Combine(project.Path, "thumbnail" + ext));
-        await _fs.WriteAllBytesAsync(VPath.Combine(project.Path, ThumbnailFile), png);
-    }
+    public Task SetThumbnailAsync(ProjectInfo project, byte[] png) =>
+        Assets.ImageLoader.ReplacePngAsync(_fs, project.Path, "thumbnail", png);
 }

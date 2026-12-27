@@ -70,10 +70,18 @@ public sealed partial class TexturesPageViewModel : PmPageViewModel
         Items.Clear();
         foreach (var item in list)
             Items.Add(item);
-        foreach (var gone in SelectedItems.Where(s => !list.Contains(s)).ToList())
+        if (SelectedItems.Count > 0 || _anchor != null)
         {
-            gone.IsSelected = false;
-            SelectedItems.Remove(gone);
+            var visible = list.ToHashSet();
+            if (_anchor != null && !visible.Contains(_anchor))
+                _anchor = null;
+            if (SelectedItems.Any(item => !visible.Contains(item)))
+            {
+                var keep = SelectedItems.Where(visible.Contains).ToList();
+                ClearSelection();
+                foreach (var item in keep)
+                    Select(item, true);
+            }
         }
         CountText = Loc.F("Textures: {0}", Items.Count);
         ItemsRebuilt?.Invoke();
@@ -87,7 +95,9 @@ public sealed partial class TexturesPageViewModel : PmPageViewModel
     /// <summary>Click: select only this one. Ctrl: add or remove it. Shift: the range from the last clicked tile.</summary>
     public void Click(TextureItemViewModel item, bool ctrl, bool shift)
     {
-        if (shift && _anchor != null && Items.Contains(_anchor))
+        if (!Items.Contains(item))
+            return;
+        if (shift && _anchor != null)
         {
             int a = Items.IndexOf(_anchor), b = Items.IndexOf(item);
             if (a > b) (a, b) = (b, a);
@@ -110,9 +120,11 @@ public sealed partial class TexturesPageViewModel : PmPageViewModel
 
     private void Select(TextureItemViewModel item, bool on)
     {
+        if (item.IsSelected == on)
+            return;
         item.IsSelected = on;
-        if (on && !SelectedItems.Contains(item)) SelectedItems.Add(item);
-        else if (!on) SelectedItems.Remove(item);
+        if (on) SelectedItems.Add(item);
+        else SelectedItems.Remove(item);
     }
 
     public void ClearSelection()
@@ -192,9 +204,16 @@ public sealed partial class TexturesPageViewModel : PmPageViewModel
         if (!await AppServices.Dialogs.ConfirmAsync(Loc.T("Delete Textures"), Loc.F("Delete {0}?\nLevels that use them will show them as missing.", list), Loc.T("Delete"), Loc.T("Cancel"), MessageKind.Warning))
             return;
 
-        foreach (var item in deletable)
-            await Library.DeleteAsync(item.Entry);
-        await LoadAsync();
+        try
+        {
+            foreach (var item in deletable)
+                await Library.DeleteAsync(item.Entry);
+        }
+        catch (Exception ex)
+        {
+            await ShowErrorAsync(Loc.T("Delete"), ex);
+        }
+        await ReloadAsync();
     }
 }
 

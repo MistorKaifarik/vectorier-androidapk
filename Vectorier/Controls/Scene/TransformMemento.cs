@@ -9,7 +9,7 @@ internal sealed class TransformMemento
     private readonly record struct State(SceneElement Element, double X, double Y, double W, double H,
         double Rotation, double Skew, bool FlipX, bool FlipY, double BaseHeight, bool AutoSize);
 
-    private readonly List<State> _states = new();
+    private readonly Dictionary<SceneElement, State> _states = new();
 
     public TransformMemento(IEnumerable<SceneElement> roots)
     {
@@ -18,7 +18,7 @@ internal sealed class TransformMemento
             foreach (var e in SceneDocument.Walk(root))
             {
                 var image = e as ImageElement;
-                _states.Add(new State(e, e.X, e.Y, e.Width, e.Height,
+                _states.TryAdd(e, new State(e, e.X, e.Y, e.Width, e.Height,
                     image?.Rotation ?? 0, image?.Skew ?? 0, image?.FlipX ?? false, image?.FlipY ?? false,
                     (e as TrapezoidElement)?.BaseHeight ?? 0, image?.AutoSize ?? false));
             }
@@ -27,7 +27,7 @@ internal sealed class TransformMemento
 
     public void Restore()
     {
-        foreach (var s in _states)
+        foreach (var s in _states.Values)
         {
             var e = s.Element;
             e.X = s.X;
@@ -51,11 +51,6 @@ internal sealed class TransformMemento
 
     public (double X, double Y) StartPosition(SceneElement element)
     {
-        foreach (var s in _states)
-        {
-            if (ReferenceEquals(s.Element, element))
-                return (s.X, s.Y);
-        }
-        return (element.X, element.Y);
+        return _states.TryGetValue(element, out var s) ? (s.X, s.Y) : (element.X, element.Y);
     }
 }

@@ -93,8 +93,8 @@ public sealed partial class LocationsPageViewModel : PmPageViewModel
                 item.Groups.Add(group);
             }
             Items.Add(item);
-            _ = LoadThumbnailAsync(item, 160);
         }
+        LoadThumbnails(Items, item => LoadThumbnailAsync(item, 160));
 
         SelectedLocation = Items.FirstOrDefault(i => i.Name == keepLocation);
         SelectedLevel = keepLevel == null ? null
@@ -109,6 +109,8 @@ public sealed partial class LocationsPageViewModel : PmPageViewModel
             item.Thumbnail = bitmap;
         else if (item == SelectedLocation)
             LargeThumbnail = bitmap;
+        else
+            bitmap?.Dispose();
     }
 
     partial void OnSelectedLevelChanged(LocationLevelItem? value)
@@ -134,28 +136,15 @@ public sealed partial class LocationsPageViewModel : PmPageViewModel
     private void BuildUnlockEditor()
     {
         var item = SelectedLocation;
-        Unlock = item == null ? null : new UnlockEditorViewModel(IsHunterMode ? item.Location.Hunter : item.Location.Common, SaveSoon,
+        Unlock = item == null ? null : new UnlockEditorViewModel(IsHunterMode ? item.Location.Hunter : item.Location.Common, Owner.SaveListSoon,
             () => List.AllLevels.Select(l => l.Name),
             () => List.Locations.Where(l => l != item.Location).Select(l => l.Name),
             (subject, name) => StarLimits.Max(List, subject, name));
     }
 
-    private bool _saveQueued;
-
-    private async void SaveSoon()
-    {
-        if (_saveQueued)
-            return;
-        _saveQueued = true;
-        await Task.Delay(300);
-        _saveQueued = false;
-        try { await List.SaveAsync(); }
-        catch (Exception ex) { await ShowErrorAsync(Loc.T("Save"), ex); }
-    }
-
     private async Task AfterStructureChangeAsync()
     {
-        await Ops.SaveAllAsync();
+        await Owner.SaveLevelsAsync();
         Rebuild();
         Owner.Levels.RebuildItems();
     }
@@ -257,7 +246,7 @@ public sealed partial class LocationsPageViewModel : PmPageViewModel
             return;
         item.DisplayName = EditDisplayName;
         Localization.Set(item.Name, EditDisplayName);
-        await Localization.SaveAsync();
+        await Owner.SaveLocalizationAsync();
     }
 
     [RelayCommand(CanExecute = nameof(HasSelection))]

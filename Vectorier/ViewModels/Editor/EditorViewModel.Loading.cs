@@ -101,14 +101,6 @@ public partial class EditorViewModel
         await Context.EditorCache.SaveAsync();
     }
 
-    /// <summary>On save: the level's cache entries become exactly its current triggers.</summary>
-    private async Task SaveTriggerTypesAsync()
-    {
-        Context.EditorCache.SetLevelTriggerTypes(TypeCacheLevel,
-            Document.AllElements().OfType<TriggerElement>().Select(t => (t.TypeCacheKey, t.VariableTypes)));
-        await Context.EditorCache.SaveAsync();
-    }
-
     private async Task ResolveDefinitionsAsync(LevelSettings settings)
     {
         Definitions = await ResolveAllSetsAsync(settings.GroundSets, settings.CitySets);
@@ -191,13 +183,6 @@ public partial class EditorViewModel
         return (Ordered(document.Settings.CitySets, true), Ordered(document.Settings.GroundSets, false));
     }
 
-    private void ApplyAutoSets()
-    {
-        var (city, ground) = ComputeAutoSets(Document);
-        Document.Settings.CitySets = city;
-        Document.Settings.GroundSets = ground;
-    }
-
     /// <summary>Re-links every named Object with its definition (after the sets or names changed).</summary>
     public void ResolveReferences()
     {
@@ -266,7 +251,7 @@ public partial class EditorViewModel
         OnPropertyChanged(nameof(Title));
         RaiseStructureChanged();
         if (selectIds != null)
-            SelectByIds(selectIds);
+            SelectByIds(selectIds.Select(id => (id, 0L)));
         RaiseSelectionChanged();
     }
 }

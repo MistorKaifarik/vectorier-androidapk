@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Xml.Linq;
 using Avalonia.Threading;
 using Vectorier.Models.Scene;
@@ -51,6 +53,11 @@ public sealed class CollabLevelSync : IDisposable
         // The editor can host again without reopening the level.
         foreach (var element in editor.Document.AllElements())
             ReserveId(element.SyncId);
+        if (userId == 0)
+        {
+            AssignIds();
+            editor.PrepareHostHistory(NewId);
+        }
         editor.ElementChanged += OnElementChanged;
         editor.StructureChanged += OnStructureChanged;
         editor.RemoteEditCount = () => _remoteOffset + _remoteLog.Count;
@@ -71,6 +78,8 @@ public sealed class CollabLevelSync : IDisposable
         _timer.Stop();
         Editor.ElementChanged -= OnElementChanged;
         Editor.StructureChanged -= OnStructureChanged;
+        if (_remoteLog.Count > 0)
+            Editor.TrimCollabHistory(_remoteOffset + _remoteLog.Count, leaving: true);
         Editor.RemoteEditCount = null;
         Editor.ReapplyRemoteEditsSince = null;
     }
@@ -119,9 +128,11 @@ public sealed class CollabLevelSync : IDisposable
     }
 
     /// <summary>Sends what changed since the last call (also called before applying others' edits).</summary>
-    public void Flush()
+    public void Flush() => Flush(false);
+
+    internal void Flush(bool includeSettings)
     {
-        bool settingsDue = DateTime.UtcNow - _lastSettingsCheck > TimeSpan.FromSeconds(1);
+        bool settingsDue = includeSettings || DateTime.UtcNow - _lastSettingsCheck > TimeSpan.FromSeconds(1);
         if (!_anyDirty && !settingsDue)
             return;
         List<LevelOp> ops;
@@ -260,6 +271,7 @@ public sealed class CollabLevelSync : IDisposable
     /// </summary>
     private static string Serialize(Xml.SceneXmlWriter writer, SceneElement element)
     {
+        int errors = writer.Errors.Count;
         var node = writer.WriteElement(element);
         string xml;
         if (node is XElement x)
@@ -277,9 +289,13 @@ public sealed class CollabLevelSync : IDisposable
 
         // A separate marker (not an attribute) so comments and unknown elements carry them too.
         bool defaultLayer = string.IsNullOrEmpty(element.Layer) || element.Layer == Layers.Default;
-        if (!defaultLayer || element.Order != 0)
+        // Keep an unfinished trigger intact on the other editors, even if it can't be exported yet.
+        var invalid = writer.Errors.Count != errors ? element as TriggerElement : null;
+        if (!defaultLayer || element.Order != 0 || invalid != null)
         {
             var sync = new XElement(SyncTag);
+            if (invalid != null)
+                sync.SetAttributeValue("Draft", Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(invalid.ContentXml)));
             if (!defaultLayer)
                 sync.SetAttributeValue("Layer", element.Layer);
             if (element.Order != 0)
@@ -312,6 +328,8 @@ public sealed class CollabLevelSync : IDisposable
             // No marker: the default layer and order (the reader already gave the element those).
             element.Layer = sync?.Attribute("Layer")?.Value is { Length: > 0 } layer ? layer : Layers.Default;
             element.Order = Num.ParseInt(sync?.Attribute("Order")?.Value);
+            if (element is TriggerElement trigger && sync?.Attribute("Draft")?.Value is { } draft)
+                trigger.ContentXml = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(draft));
             if (element is PlatformElement platform && wrapper.Elements().FirstOrDefault()?.Attribute("vectorierSurface")?.Value is { } surface)
             {
                 var parts = surface.Split(',');
@@ -330,12 +348,40 @@ public sealed class CollabLevelSync : IDisposable
         }
     }
 
+    // Hash the shared XML in actual scene order. No need to export the level again.
+    internal string Checksum()
+    {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        hash.AppendData(MemoryMarshal.AsBytes(_knownSettings.AsSpan()));
+        void Walk(IList<SceneElement> list, long parent)
+        {
+            Span<long> header = stackalloc long[3];
+            foreach (var element in list)
+            {
+                if (IsTile(element))
+                    continue;
+                long id = element.SyncId;
+                var xml = _known.GetValueOrDefault(id)?.Xml ?? string.Empty;
+                header[0] = id;
+                header[1] = parent;
+                header[2] = xml.Length;
+                hash.AppendData(MemoryMarshal.AsBytes(header));
+                hash.AppendData(MemoryMarshal.AsBytes(xml.AsSpan()));
+                if (element is ObjectElement obj)
+                    Walk(obj.Children, id);
+            }
+        }
+
+        Walk(Editor.Document.Roots, 0);
+        return Convert.ToHexString(hash.GetHashAndReset());
+    }
+
     // ================= SNAPSHOT ================= //
 
     /// <summary>Host: the whole level as "set" operations in tree order, plus the settings.</summary>
     public List<LevelOp> Snapshot()
     {
-        Flush();
+        Flush(includeSettings: true);
         // A joining participant gets the elements the Dynamic Editor is previewing at their rest pose.
         using var rest = Editor.Dynamics.SuspendPreview();
         var writer = Editor.CollabWriter();
@@ -360,6 +406,7 @@ public sealed class CollabLevelSync : IDisposable
     /// <summary>Participant: replaces the level with the host's.</summary>
     public void LoadSnapshot(List<LevelOp> ops, IEnumerable<LevelOp>? pending = null)
     {
+        Editor.PrepareCollabChange(null);
         _applying = true;
         try
         {
@@ -400,6 +447,7 @@ public sealed class CollabLevelSync : IDisposable
     {
         if (ops.Count == 0)
             return;
+        Editor.PrepareCollabChange(ops);
         _applying = true;
         try
         {
@@ -408,12 +456,6 @@ public sealed class CollabLevelSync : IDisposable
                 var local = pending?.ToList();
                 var copies = local == null ? null : UndoPending(local);
                 _remoteLog.AddRange(ops);
-                if (_remoteLog.Count > MaxRemoteLog)
-                {
-                    int dropped = _remoteLog.Count - MaxRemoteLog;
-                    _remoteOffset += dropped;
-                    _remoteLog.RemoveRange(0, dropped);
-                }
                 foreach (var op in ops)
                     ApplyOne(op);
                 if (local != null)
@@ -425,6 +467,15 @@ public sealed class CollabLevelSync : IDisposable
             _applying = false;
         }
         AfterApply();
+
+        if (_remoteLog.Count > MaxRemoteLog && !Editor.IsInGesture)
+        {
+            // Leave room for a burst of edits without shifting the whole log on every packet.
+            int dropped = _remoteLog.Count - MaxRemoteLog * 3 / 4;
+            _remoteOffset += dropped;
+            _remoteLog.RemoveRange(0, dropped);
+            Editor.TrimCollabHistory(_remoteOffset);
+        }
     }
 
     // The host counted siblings before our pending inserts, moves and deletes.
@@ -614,6 +665,14 @@ public sealed class CollabLevelSync : IDisposable
                     }
 
                     var element = Find(op.Id);
+                    if (proto is TriggerElement trigger)
+                    {
+                        // Moving a trigger doesn't change the local variable editors.
+                        if (element is TriggerElement existing && existing.ContentXml == trigger.ContentXml)
+                            trigger.VariableTypes = existing.VariableTypes;
+                        else if (Editor.FindCachedTriggerTypes(trigger) is { } types)
+                            trigger.VariableTypes = new Dictionary<string, string>(types);
+                    }
                     if (element == null)
                     {
                         if (copies != null && copies.Remove(op.Id, out var copy))
@@ -635,6 +694,12 @@ public sealed class CollabLevelSync : IDisposable
                         for (var ancestor = parent; ancestor != null; ancestor = ancestor.Parent)
                             if (ReferenceEquals(ancestor, element))
                                 return;
+                        if (element is PlatformElement { Surface: not null } platform &&
+                            (proto is PlatformElement { Surface: null } || platform.Parent != parent))
+                        {
+                            foreach (var tile in Editor.SurfaceTiles(platform))
+                                Detach(tile);
+                        }
                         bool expanded = element.IsExpanded;
                         element.CopyPropertiesFrom(proto);
                         element.IsExpanded = expanded;

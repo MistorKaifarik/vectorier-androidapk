@@ -20,6 +20,9 @@ namespace Vectorier.Services.Collab;
 [JsonDerivedType(typeof(AcceptedMsg), "accepted")]
 [JsonDerivedType(typeof(ClosedMsg), "closed")]
 [JsonDerivedType(typeof(LeaveMsg), "leave")]
+[JsonDerivedType(typeof(FinishMsg), "finish")]
+[JsonDerivedType(typeof(FinishReplyMsg), "finishReply")]
+[JsonDerivedType(typeof(ResumeMsg), "resume")]
 [JsonDerivedType(typeof(UsersMsg), "users")]
 [JsonDerivedType(typeof(PingMsg), "ping")]
 [JsonDerivedType(typeof(ManifestMsg), "manifest")]
@@ -49,6 +52,10 @@ public sealed record AcceptedMsg(int YourId, string ProjectName, string ProjectK
 public sealed record ClosedMsg(string Reason) : CollabMsg;
 
 public sealed record LeaveMsg : CollabMsg;
+
+public sealed record FinishMsg(long Id, long? Sequence = null, string? Checksum = null) : CollabMsg;
+public sealed record FinishReplyMsg(long Id, long Batch, long? Sequence, bool Ready) : CollabMsg;
+public sealed record ResumeMsg(long Id) : CollabMsg;
 
 public sealed record CollabUser(int Id, string Name, uint Color, bool IsHost);
 
@@ -81,7 +88,12 @@ public sealed record ResyncMsg : CollabMsg;
 /// Level edits. From a participant: its own changes (Batch numbers its batches). From the host: changes in their final
 /// order (Sequence), with who made them (Author) and, for the author, which of its batches this was.
 /// </summary>
-public sealed record OpsMsg(List<LevelOp> Ops, long Sequence, int Author, long Batch) : CollabMsg;
+public sealed record OpsMsg(List<LevelOp> Ops, long Sequence, int Author, long Batch) : CollabMsg
+{
+    // A check uses sequence zero so older clients ignore it.
+    public long? CheckSequence { get; init; }
+    public string? Checksum { get; init; }
+}
 
 /// <summary>Where someone is looking, what they have selected, and which hierarchies their Dynamic Editor holds.</summary>
 public sealed record PresenceMsg(int User, double X, double Y, List<long> Selection, List<long> DynamicRoots) : CollabMsg;
@@ -121,8 +133,8 @@ internal partial class CollabJsonContext : JsonSerializerContext
 /// <summary>Length-prefixed frames: [JSON length][bytes length][JSON][bytes], with size limits against abuse.</summary>
 public static class CollabWire
 {
-    // 4: the shared level comes only from snapshots. A join can receive a revised manifest.
-    public const int Protocol = 4;
+    // 5: everyone confirms their final edits before the host saves and disconnects.
+    public const int Protocol = 5;
     public const int MaxJson = 4 * 1024 * 1024;
     public const int MaxBytes = 32 * 1024 * 1024;
 

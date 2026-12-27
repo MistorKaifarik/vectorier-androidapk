@@ -86,8 +86,8 @@ public abstract partial class ShopPageViewModel : PmPageViewModel
         {
             var vm = new ShopItemViewModel(item, Owner.Localization.Get(item.Name) ?? string.Empty);
             All.Add(vm);
-            _ = LoadImagesAsync(vm);
         }
+        LoadThumbnails(All, LoadImagesAsync);
         ApplyFilter();
         SelectedItem = Items.FirstOrDefault(i => i.Name == keep);
     }
@@ -123,9 +123,15 @@ public abstract partial class ShopPageViewModel : PmPageViewModel
 
     protected async Task SaveAsync()
     {
-        Owner.Shop.SetItems(Group, All.Select(a => a.Item), HasTrackImage);
-        await Owner.Shop.SaveAsync();
-        await Owner.Localization.SaveAsync();
+        try
+        {
+            Owner.Shop.SetItems(Group, All.Select(a => a.Item), HasTrackImage);
+            await Owner.SaveShopAsync();
+        }
+        catch (Exception ex)
+        {
+            await ShowErrorAsync(Title, ex);
+        }
     }
 
     public string FormatName(string input)
@@ -208,7 +214,15 @@ public abstract partial class ShopPageViewModel : PmPageViewModel
             return;
         if (!await AppServices.Dialogs.ConfirmAsync(Title, Loc.F("Remove '{0}' and its images?", item.Name), Loc.T("Remove"), Loc.T("Cancel"), MessageKind.Warning))
             return;
-        await DeleteAssetsAsync(item);
+        try
+        {
+            await DeleteAssetsAsync(item);
+        }
+        catch (Exception ex)
+        {
+            await ShowErrorAsync(Title, ex);
+            return;
+        }
         Owner.Localization.Remove(item.Name);
         All.Remove(item);
         SelectedItem = null;
@@ -251,7 +265,8 @@ public abstract partial class ShopPageViewModel : PmPageViewModel
         byte[]? png = await ImageCrop.CropAsync(file, ImageTarget.ShopImage);
         if (png == null) return;
         if (string.IsNullOrEmpty(item.Item.ShopImage)) item.Item.ShopImage = "SHOP_" + item.Name;
-        await ReplaceImageAsync(ShopIcons, item.Item.ShopImage, png);
+        if (!await ReplaceImageAsync(ShopIcons, item.Item.ShopImage, png))
+            return;
         await LoadImagesAsync(item);
         await SaveAsync();
     }
@@ -271,12 +286,18 @@ public abstract partial class ShopPageViewModel : PmPageViewModel
     }
 
     /// <summary>Replaces an image with a cropped PNG (&lt;name&gt;.png; other extensions are removed).</summary>
-    protected async Task ReplaceImageAsync(string folder, string name, byte[] png)
+    protected async Task<bool> ReplaceImageAsync(string folder, string name, byte[] png)
     {
-        foreach (var ext in new[] { ".png", ".jpg", ".jpeg" })
-            await AppServices.FileSystem.DeleteFileAsync(VPath.Combine(folder, name + ext));
-        await AppServices.FileSystem.CreateDirectoryAsync(folder);
-        await AppServices.FileSystem.WriteAllBytesAsync(VPath.Combine(folder, name + ".png"), png);
+        try
+        {
+            await ImageLoader.ReplacePngAsync(AppServices.FileSystem, folder, name, png);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            await ShowErrorAsync(Title, ex);
+            return false;
+        }
     }
 
     protected async Task RenameImageAsync(string folder, string oldName, string newName)

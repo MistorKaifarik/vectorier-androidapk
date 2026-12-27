@@ -340,7 +340,7 @@ public partial class EditorView : UserControl
         // The game's keys are its own (its Esc pauses, its R restarts...).
         if (e.Source is Vectorier.Controls.GameView)
             return;
-        if (_vm == null)
+        if (_vm == null || _vm.CollabPaused)
             return;
 
         var mods = e.KeyModifiers;

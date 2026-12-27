@@ -60,7 +60,8 @@ public sealed partial class TricksPageViewModel : ShopPageViewModel
         byte[]? png = await ImageCrop.CropAsync(file, ImageTarget.TrackImage);
         if (png == null) return;
         if (string.IsNullOrEmpty(item.Item.TrackImage)) item.Item.TrackImage = "TRACK_" + item.Name;
-        await ReplaceImageAsync(TrickIcons, item.Item.TrackImage, png);
+        if (!await ReplaceImageAsync(TrickIcons, item.Item.TrackImage, png))
+            return;
         await LoadImagesAsync(item);
         await SaveAsync();
     }

@@ -22,15 +22,15 @@ public sealed class SceneXmlWriter
 
     // ================= LEVEL ================= //
 
-    public XDocument WriteLevel(SceneDocument scene)
+    public XDocument WriteLevel(SceneDocument scene, IEnumerable<string>? city = null, IEnumerable<string>? ground = null)
     {
         var settings = scene.Settings;
         var root = new XElement("Root");
 
         var sets = new XElement("Sets");
-        foreach (var file in settings.CitySets.Where(f => !string.IsNullOrWhiteSpace(f)))
+        foreach (var file in (city ?? settings.CitySets).Where(f => !string.IsNullOrWhiteSpace(f)))
             sets.Add(new XElement("City", new XAttribute("FileName", file)));
-        foreach (var file in settings.GroundSets.Where(f => !string.IsNullOrWhiteSpace(f)))
+        foreach (var file in (ground ?? settings.GroundSets).Where(f => !string.IsNullOrWhiteSpace(f)))
             sets.Add(new XElement("Ground", new XAttribute("FileName", file)));
         foreach (var file in settings.LibrarySets.Where(f => !string.IsNullOrWhiteSpace(f)))
             sets.Add(new XElement("Library", new XAttribute("FileName", file)));
@@ -403,7 +403,7 @@ public sealed class SceneXmlWriter
         }
         catch (XmlException ex)
         {
-            Errors.Add($"Trigger '{trigger.Name}' has invalid content and was written without it: {ex.Message}");
+            Errors.Add($"Trigger '{trigger.Name}' has invalid content: {ex.Message}");
         }
         x.Add(content);
 

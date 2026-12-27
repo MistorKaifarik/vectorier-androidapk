@@ -8,6 +8,7 @@
              xmlns:c="using:Vectorier.Controls"
              x:Class="Vectorier.Views.Editor.EditorView"
              x:DataType="vm:EditorViewModel"
+             IsEnabled="{Binding !CollabPaused}"
              Background="{DynamicResource AppWindowBackground}">
     <UserControl.Styles>
         <Style Selector="Border.element-cell">

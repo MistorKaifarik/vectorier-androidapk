@@ -504,8 +504,8 @@ public sealed partial class EditorViewModel
         foreach (var element in targets)
             Document.Remove(element);
         RaiseStructureChanged();
-        RaiseSelectionChanged();
         MarkChanged();
+        RaiseSelectionChanged();
         StatusText = targets.Count == 1 ? Loc.F("Deleted {0}", targets[0].DisplayName) : Loc.F("Deleted {0} elements", targets.Count);
     }
 
@@ -602,46 +602,22 @@ public sealed partial class EditorViewModel
     [RelayCommand(CanExecute = nameof(HasSelection))]
     public void Duplicate() => Select(DuplicateSelection());
 
-    /// <summary>Duplicates the topmost selection (used by Ctrl+D and Alt+drag). Returns the copies.</summary>
-    public List<SceneElement> DuplicateSelection()
+    public List<SceneElement> DuplicateSelection() => DuplicateTargets(GetTopmostSelection(), [default], _ => 1);
+
+    internal void RepeatSelection(List<SceneElement> targets, List<Vector> offsets, Func<SceneElement, double> pixelsToLevel)
     {
-        var targets = GetTopmostSelection().Where(e => e is not BuildingMarkerElement).ToList();
+        DuplicateTargets(targets, offsets, pixelsToLevel);
+    }
+
+    private List<SceneElement> DuplicateTargets(List<SceneElement> selection, IReadOnlyList<Vector> offsets, Func<SceneElement, double> pixelsToLevel)
+    {
+        var targets = selection.Where(e => e is not BuildingMarkerElement).ToList();
         var copies = new List<SceneElement>();
         foreach (var selected in targets)
         {
-            var element = selected;
-            // An auto-built platform is duplicated with its Object: a new Object next to the original one.
-            if (selected is PlatformElement { Surface: not null } surfaced)
-            {
-                if (SurfaceHost(surfaced) is { } host)
-                {
-                    var hostCopy = (ObjectElement)host.Clone(keepIds: false);
-                    var hostSiblings = Document.SiblingsOf(host);
-                    Document.Insert(hostCopy, host.Parent, hostSiblings.IndexOf(host) + 1);
-                    copies.Add(hostCopy.Children.OfType<PlatformElement>().FirstOrDefault() ?? (SceneElement)hostCopy);
-                    continue;
-                }
-                // No Object of its own yet: the copy (platform + textures) gets one.
-                var wrapper = new ObjectElement { Name = string.Empty, Layer = surfaced.Layer, Order = surfaced.Order };
-                var platformCopy = (PlatformElement)surfaced.Clone(keepIds: false);
-                wrapper.AddChild(platformCopy);
-                foreach (var tile in SurfaceTiles(surfaced))
-                {
-                    var tileCopy = (ImageElement)tile.Clone(keepIds: false);
-                    tileCopy.SurfaceOwner = platformCopy.Id;
-                    wrapper.AddChild(tileCopy);
-                }
-                var platformSiblings = Document.SiblingsOf(surfaced);
-                Document.Insert(wrapper, surfaced.Parent, platformSiblings.IndexOf(surfaced) + 1);
-                copies.Add(platformCopy);
-                continue;
-            }
-            var copy = element.Clone(keepIds: false);
-            var siblings = Document.SiblingsOf(element);
-            Document.Insert(copy, element.Parent, siblings.IndexOf(element) + 1);
-            if (!EditorPreferences.RenameDuplicate && copy.NameEditable && copy is not SpawnElement && copy is not AreaElement { IsTrick: true } && !string.IsNullOrEmpty(copy.Name))
-                copy.Name = UniqueName(copy.Name, siblings.Where(s => !ReferenceEquals(s, copy)).Select(s => s.Name));
-            copies.Add(copy);
+            double scale = pixelsToLevel(selected);
+            foreach (var offset in offsets)
+                DuplicateTarget(selected, copies, offset * scale);
         }
         FixPastedCameras(copies);
         FixPastedSpawns(copies);
@@ -649,6 +625,58 @@ public sealed partial class EditorViewModel
         RaiseStructureChanged();
         MarkChanged();
         return copies;
+    }
+
+    private void DuplicateTarget(SceneElement selected, List<SceneElement> copies, Vector offset)
+    {
+        void Offset(SceneElement item)
+        {
+            if (offset == default)
+                return;
+            item.X += offset.X;
+            item.Y += offset.Y;
+            if (selected.IntegerTransform)
+            {
+                item.X = Math.Round(item.X);
+                item.Y = Math.Round(item.Y);
+            }
+        }
+
+        // An auto-built platform is duplicated with its Object: a new Object next to the original one.
+        if (selected is PlatformElement { Surface: not null } surfaced)
+        {
+            if (SurfaceHost(surfaced) is { } host)
+            {
+                var hostCopy = (ObjectElement)host.Clone(keepIds: false);
+                Offset(hostCopy);
+                var hostSiblings = Document.SiblingsOf(host);
+                Document.Insert(hostCopy, host.Parent, hostSiblings.IndexOf(host) + 1);
+                copies.Add(hostCopy.Children.OfType<PlatformElement>().FirstOrDefault() ?? (SceneElement)hostCopy);
+                return;
+            }
+            // No Object of its own yet: the copy (platform + textures) gets one.
+            var wrapper = new ObjectElement { Name = string.Empty, Layer = surfaced.Layer, Order = surfaced.Order };
+            var platformCopy = (PlatformElement)surfaced.Clone(keepIds: false);
+            wrapper.AddChild(platformCopy);
+            foreach (var tile in SurfaceTiles(surfaced))
+            {
+                var tileCopy = (ImageElement)tile.Clone(keepIds: false);
+                tileCopy.SurfaceOwner = platformCopy.Id;
+                wrapper.AddChild(tileCopy);
+            }
+            Offset(wrapper);
+            var platformSiblings = Document.SiblingsOf(surfaced);
+            Document.Insert(wrapper, surfaced.Parent, platformSiblings.IndexOf(surfaced) + 1);
+            copies.Add(platformCopy);
+            return;
+        }
+        var copy = selected.Clone(keepIds: false);
+        Offset(copy);
+        var siblings = Document.SiblingsOf(selected);
+        Document.Insert(copy, selected.Parent, siblings.IndexOf(selected) + 1);
+        if (!EditorPreferences.RenameDuplicate && copy.NameEditable && copy is not SpawnElement && copy is not AreaElement { IsTrick: true } && !string.IsNullOrEmpty(copy.Name))
+            copy.Name = UniqueName(copy.Name, siblings.Where(s => !ReferenceEquals(s, copy)).Select(s => s.Name));
+        copies.Add(copy);
     }
 
     private static string UniqueName(string name, IEnumerable<string> existing)

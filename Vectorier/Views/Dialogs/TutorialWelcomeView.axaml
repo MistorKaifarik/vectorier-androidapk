@@ -22,7 +22,7 @@
             <TextBlock TextWrapping="Wrap" TextAlignment="Center"
                        Text="{l:Tr 'Vectorier is a community-developed level editor for the game Vector, where you build your own dystopian stages full of rooftops, obstacles and daring escapes.'}" />
             <TextBlock TextWrapping="Wrap" TextAlignment="Center"
-                       Text="{l:Tr 'Before you get into modding Vector, it is worth learning how the editor works. This short tutorial walks you through creating a project and building your first playable level, one step at a time.'}" />
+                       Text="{l:Tr 'Build and save your first playable level. Click Next to continue reading. When there is no Next button, follow the instructions in the blue outline. The tutorial continues automatically when you finish the action.'}" />
             <TextBlock Classes="dim" FontSize="11" TextWrapping="Wrap" TextAlignment="Center"
                        Text="{l:Tr 'You can leave the tutorial at any time, and start it again later from Help › Tutorial in the editor.'}" />
         </StackPanel>

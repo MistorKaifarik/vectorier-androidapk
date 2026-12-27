@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 
 namespace Vectorier.Services.Collab;
 
@@ -14,6 +15,7 @@ public sealed class CollabStager : IDisposable
     private readonly string _root;
     private readonly string _staging;
     private readonly Dictionary<string, ManifestEntry> _expected;
+    private readonly Dictionary<string, IncrementalHash> _hashes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, FileStream> _open = new(StringComparer.Ordinal);
 
     public CollabStager(string root, string name, IEnumerable<ManifestEntry> expected)
@@ -50,22 +52,29 @@ public sealed class CollabStager : IDisposable
             return;
         if (chunk.Size != entry.Size || chunk.Hash != entry.Hash || chunk.Offset < 0 || chunk.Offset + bytes.Length > entry.Size)
             throw new InvalidDataException("Unexpected data for " + chunk.Path);
-        string part = StagedPath(chunk.Path) + ".part";
         if (!_open.TryGetValue(chunk.Path, out var stream))
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(part)!);
-            stream = new FileStream(part, FileMode.Create, FileAccess.Write, FileShare.None);
+            string directory = Path.GetDirectoryName(StagedPath(chunk.Path))!;
+            Directory.CreateDirectory(directory);
+            stream = new FileStream(Path.Combine(directory, Path.GetRandomFileName()), FileMode.CreateNew, FileAccess.Write, FileShare.None);
             _open[chunk.Path] = stream;
+            _hashes[chunk.Path] = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         }
         if (stream.Position != chunk.Offset)
             throw new InvalidDataException("Chunks out of order for " + chunk.Path);
         stream.Write(bytes);
+        var hash = _hashes[chunk.Path];
+        hash.AppendData(bytes);
         ReceivedBytes += bytes.Length;
         if (stream.Position == entry.Size)
         {
+            string part = stream.Name;
             stream.Dispose();
             _open.Remove(chunk.Path);
-            if (CollabProjectFiles.HashFile(part) is not { } got || got.Hash != entry.Hash)
+            // Verify as chunks arrive instead of reading the whole file again on the UI thread.
+            _hashes.Remove(chunk.Path);
+            using var completedHash = hash;
+            if (Convert.ToHexString(hash.GetHashAndReset()) != entry.Hash)
             {
                 File.Delete(part);
                 throw new InvalidDataException("The download of " + chunk.Path + " is damaged.");
@@ -79,8 +88,14 @@ public sealed class CollabStager : IDisposable
     public void Dispose()
     {
         foreach (var stream in _open.Values)
+        {
             stream.Dispose();
+            try { File.Delete(stream.Name); } catch (IOException) { }
+        }
         _open.Clear();
+        foreach (var hash in _hashes.Values)
+            hash.Dispose();
+        _hashes.Clear();
     }
 
     /// <summary>Removes the staging folder once its files are installed.</summary>

@@ -2,11 +2,14 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Vectorier.Models.Scene;
 using Vectorier.Services;
 using Vectorier.Services.Collab;
+using Vectorier.Services.Localization;
 using Vectorier.Services.Xml;
+using Vectorier.ViewModels.Dialogs;
 
 namespace Vectorier.ViewModels.Editor;
 
@@ -14,6 +17,29 @@ namespace Vectorier.ViewModels.Editor;
 public sealed partial class EditorViewModel
 {
     public CollabSession Collab => CollabSession.Current;
+
+    [ObservableProperty] private bool _collabPaused;
+
+    internal void ProtectGuestLevel() => Document.IsGuestLevel = true;
+
+    internal bool IsGuestLevel => Document.IsGuestLevel || (Collab.Editor == this && Collab.IsParticipant);
+
+    private Task ExplainOwnerSaveAsync() => AppServices.Dialogs.ShowMessageAsync(Loc.T("Live Collaboration"),
+        Loc.T("Only the owner can save the shared level. Use Save As... to save a copy on your computer."));
+
+    private static async Task<SaveChoice> AskSaveCopyAsync()
+    {
+        var dialog = new MessageDialogViewModel(Loc.T("Save a Local Copy"),
+            Loc.T("Do you want to keep a separate copy of this level on your computer?"), MessageKind.Question);
+        dialog.Buttons.Add(new DialogButton(Loc.T("Save a Local Copy"), SaveChoice.Save, isDefault: true));
+        dialog.Buttons.Add(new DialogButton(Loc.T("Don't Save"), SaveChoice.DontSave));
+        dialog.Buttons.Add(new DialogButton(Loc.T("Cancel"), SaveChoice.Cancel, isCancel: true));
+        return await AppServices.Dialogs.ShowAsync(dialog) is SaveChoice choice ? choice : SaveChoice.Cancel;
+    }
+
+    internal event Action<IReadOnlyList<LevelOp>?>? BeforeCollabChange;
+
+    internal void PrepareCollabChange(IReadOnlyList<LevelOp>? edits) => BeforeCollabChange?.Invoke(edits);
 
     public bool CanCollaborate => !AppServices.Platform.IsBrowser && ObjectEdit == null;
 
@@ -31,6 +57,7 @@ public sealed partial class EditorViewModel
     internal void ResetHistoryAfterCollabLoad()
     {
         ResetHistory();
+        _savedVersion = -1;
         IsDirty = true;
     }
 
@@ -62,6 +89,7 @@ public sealed partial class EditorViewModel
     {
         if (IsSelectionBlocked is not { } blocked || !Selection.Any(blocked))
             return;
+        PrepareCollabChange(null);
         var keep = Selection.Where(e => !blocked(e)).ToList();
         using (SuppressTracking())
         {

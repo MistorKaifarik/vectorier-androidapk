@@ -50,18 +50,8 @@ public sealed class LevelOperations
     }
 
     /// <summary>Replaces a level's or location's image with a cropped PNG (&lt;name&gt;.png; other extensions are removed).</summary>
-    public async Task SaveImageAsync(string folder, string name, byte[] png)
-    {
-        await _fs.CreateDirectoryAsync(folder);
-        await DeleteImagesAsync(folder, name);
-        await _fs.WriteAllBytesAsync(VPath.Combine(folder, name + ".png"), png);
-    }
-
-    public async Task SaveAllAsync()
-    {
-        await _list.SaveAsync();
-        await _localization.SaveAsync();
-    }
+    public Task SaveImageAsync(string folder, string name, byte[] png) =>
+        Assets.ImageLoader.ReplacePngAsync(_fs, folder, name, png);
 
     public int LocationOrder(string location) => Math.Max(1, _list.Locations.FindIndex(l => l.Name == location) + 1);
 

@@ -29,22 +29,9 @@ public partial class SceneView
         return true;
     }
 
-    private void StartStamp(Point pos)
-    {
-        if (_editor == null || !_editor.HasSelection)
-            return;
-        _editor.BeginGesture();
-        var copies = _editor.DuplicateSelection();
-        _editor.Select(copies);
-        _targets = _editor.GetTopmostSelection();
-        _memento = new TransformMemento(_targets);
-        _pressScreen = pos;
-        _mode = InteractionMode.Stamp;
-        _editor.StatusText = Loc.T("Keep Alt held and click to place more copies; release Alt to stop.");
-    }
-
     private void FinishGesture()
     {
+        CommitRepeats();
         _mode = InteractionMode.None;
         _memento = null;
         _axis = '\0';
@@ -52,18 +39,16 @@ public partial class SceneView
         InvalidateVisual();
     }
 
-    /// <summary>Esc / right click: reverts a modal transform or stamping.</summary>
+    /// <summary>Esc / right click: reverts the current transform.</summary>
     public bool CancelCurrent()
     {
         if (_editor == null)
             return false;
         if (CancelShape())
             return true;
-        if (_mode is InteractionMode.ModalMove or InteractionMode.ModalRotate or InteractionMode.ModalScale or InteractionMode.Stamp)
+        if (IsTransforming)
         {
-            _mode = InteractionMode.None;
-            _memento = null;
-            _axis = '\0';
+            ResetTransform();
             _editor.CancelGesture();
             _editor.StatusText = Loc.T("Cancelled");
             InvalidateVisual();
@@ -72,7 +57,18 @@ public partial class SceneView
         return false;
     }
 
-    public bool IsModal => _mode is InteractionMode.ModalMove or InteractionMode.ModalRotate or InteractionMode.ModalScale or InteractionMode.Stamp;
+    private void ResetTransform()
+    {
+        _repeatOffsets.Clear();
+        _dragStarted = false;
+        _gizmoHandle = GizmoHandle.None;
+        _mode = InteractionMode.None;
+        _memento = null;
+        _axis = '\0';
+        _transformPointer?.Capture(null);
+    }
+
+    public bool IsModal => _mode is InteractionMode.ModalMove or InteractionMode.ModalRotate or InteractionMode.ModalScale;
 
     /// <summary>A transform of the selection is in progress (left drag, gizmo, Rect tool or G / R / S).</summary>
     public bool IsTransforming =>
@@ -88,6 +84,7 @@ public partial class SceneView
     {
         if (_editor == null || Renderer == null || !IsTransforming)
             return false;
+        CommitRepeats();
         var copies = _editor.DuplicateSelection();
         if (copies.Count == 0)
             return false;
@@ -116,7 +113,7 @@ public partial class SceneView
                 case Key.Escape:
                     return CancelCurrent();
                 case Key.Enter:
-                    if (_mode != InteractionMode.Stamp) FinishGesture();
+                    FinishGesture();
                     return true;
                 case Key.X:
                 case Key.Y:
@@ -160,11 +157,4 @@ public partial class SceneView
         return false;
     }
 
-    protected override void OnKeyUp(KeyEventArgs e)
-    {
-        base.OnKeyUp(e);
-        // Releasing Alt ends stamping: the floating copy is removed.
-        if (_mode == InteractionMode.Stamp && e.Key is Key.LeftAlt or Key.RightAlt)
-            CancelCurrent();
-    }
 }

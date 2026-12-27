@@ -26,10 +26,12 @@ public partial class EditorViewModel
         CommitPending();
         if (!IsDirty)
             return true;
-        var choice = await AppServices.Dialogs.AskSaveChangesAsync(Document.LevelName + ".xml");
+        var choice = IsGuestLevel ? await AskSaveCopyAsync()
+            : await AppServices.Dialogs.AskSaveChangesAsync(Document.LevelName + ".xml");
         return choice switch
         {
-            SaveChoice.Save => await SaveAsync(),
+            SaveChoice.Save when IsGuestLevel => await SaveAsAsync() && !IsDirty,
+            SaveChoice.Save => await SaveAsync() && !IsDirty,
             SaveChoice.DontSave => true,
             _ => false,
         };
@@ -105,10 +107,15 @@ public partial class EditorViewModel
 
     public async Task<bool> SaveAsync()
     {
+        if (IsGuestLevel)
+        {
+            await ExplainOwnerSaveAsync();
+            return false;
+        }
         CommitPending();
         if (ObjectEdit != null)
             return await SaveObjectAsync();
-        bool saved = !Document.HasLocation ? await SaveAsAsync() : await WriteDocumentAsync();
+        bool saved = !Document.HasLocation ? await SaveAsAsync() : await WriteDocumentAsync(Document.FilePath, Document.ExternalFile, Document.LevelName);
         if (saved)
             Services.Tutorial.TutorialSignals.Saves++;
         return saved;
@@ -136,11 +143,14 @@ public partial class EditorViewModel
             return false;
         CommitPending();
 
+        var original = Document;
+        bool wasShared = Collab.Editor == this;
+        bool guest = IsGuestLevel;
         string suggested = (Document.LevelName == NewLevelName ? NewLevelName : NormalizeLevelName(Document.LevelName)) + ".xml";
-        var start = await AppServices.FileSystem.GetStorageFolderAsync(Project.LevelsFolder, topLevel.StorageProvider);
+        var start = guest ? null : await AppServices.FileSystem.GetStorageFolderAsync(Project.LevelsFolder, topLevel.StorageProvider);
         var file = await topLevel.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
         {
-            Title = Loc.T("Save Level As"),
+            Title = guest ? Loc.T("Save a Local Copy") : Loc.T("Save Level As"),
             SuggestedFileName = suggested,
             SuggestedStartLocation = start,
             DefaultExtension = "xml",
@@ -154,29 +164,33 @@ public partial class EditorViewModel
         string normalized = NormalizeLevelName(chosen);
         string? relative = file.TryGetLocalPath() is { } local ? AppServices.FileSystem.TryGetRelativePath(local) : null;
 
-        if (relative != null)
+        bool shared = Collab.Editor == this;
+        if (guest && relative != null && (string.Equals(relative, Document.FilePath, StringComparison.OrdinalIgnoreCase)
+            || shared && relative.StartsWith(Project.Path + "/", StringComparison.OrdinalIgnoreCase)))
         {
-            // Inside the Vectorier folder: enforce the naming convention on the file name.
-            string target = VPath.Combine(VPath.GetDirectory(relative), normalized + ".xml");
-            if (!string.Equals(target, relative, StringComparison.Ordinal))
-            {
-                try { await file.DeleteAsync(); } catch { /* the picker may have created an empty file */ }
-                if (normalized != chosen)
-                    StatusText = Loc.F("Saved as {0}.xml (level names use upper case and underscores)", normalized);
-            }
-            Document.FilePath = target;
-            Document.ExternalFile = null;
+            await AppServices.Dialogs.ShowMessageAsync(Loc.T("Save a Local Copy"),
+                Loc.T("Choose a location outside the shared project so your copy stays on this computer."));
+            return false;
         }
-        else
+        if (relative != null && !shared && !guest)
         {
-            Document.FilePath = null;
-            Document.ExternalFile = file;
+            string target = VPath.Combine(VPath.GetDirectory(relative), normalized + ".xml");
+            if (!string.Equals(target, relative, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)
+                && await AppServices.FileSystem.FileExistsAsync(target)
+                && !await AppServices.Dialogs.ConfirmAsync(Loc.T("Save Level As"),
+                    Loc.F("'{0}' already exists. Replace it?", target), Loc.T("Save"), Loc.T("Cancel"), MessageKind.Warning))
+                return false;
+            relative = target;
+            chosen = normalized;
         }
 
-        Document.LevelName = relative != null ? normalized : chosen;
-        OnPropertyChanged(nameof(Title));
-        Hierarchy.Rebuild();
-        return await WriteDocumentAsync();
+        if (Document != original || shared != wasShared)
+            return false;
+
+        // The session watches one fixed level path. Save As elsewhere makes a copy.
+        bool copy = shared && !string.Equals(relative, Document.FilePath,
+            OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+        return await WriteDocumentAsync(relative, relative == null ? file : null, chosen, saveAs: !shared, copy: copy);
     }
 
     private SceneXmlWriter CreateWriter() => new()
@@ -190,42 +204,28 @@ public partial class EditorViewModel
         // Elements previewed by the Dynamic Editor are written at their rest pose.
         using (Dynamics.SuspendPreview())
         {
-            // Sets follow the objects used in the level.
-            ApplyAutoSets();
+            // The file needs the computed sets. Saving shouldn't broadcast a settings edit.
+            var (city, ground) = ComputeAutoSets(Document);
             var writer = CreateWriter();
-            var xml = writer.WriteLevel(Document);
+            var xml = writer.WriteLevel(Document, city, ground);
             errors = writer.Errors;
             return XmlHelpers.ToBytes(xml);
         }
     }
 
-    private async Task<bool> WriteDocumentAsync()
+    private readonly System.Threading.SemaphoreSlim _levelWrites = new(1, 1);
+
+    internal bool IsSavingLevel => SaveAsCommand.IsRunning || SaveCommand.IsRunning || _levelWrites.CurrentCount == 0;
+
+    private async Task<bool> WriteDocumentAsync(string? path, IStorageFile? external, string name, bool saveAs = false, bool copy = false)
     {
         try
         {
-            byte[] data = ExportXml(out var errors);
-            if (Document.FilePath != null)
-            {
-                await AppServices.FileSystem.CreateDirectoryAsync(VPath.GetDirectory(Document.FilePath));
-                await AppServices.FileSystem.WriteAllBytesAsync(Document.FilePath, data);
-            }
-            else if (Document.ExternalFile != null)
-            {
-                await using var stream = await Document.ExternalFile.OpenWriteAsync();
-                stream.SetLength(0);
-                await stream.WriteAsync(data);
-            }
-            else
-            {
+            var document = Document;
+            if (await WriteLevelAsync(path, external, name, saveAs, copy) == null)
                 return false;
-            }
-
-            MarkSaved();
-            await SaveTriggerTypesAsync();
-            await SaveSurfacesAsync();
-            StatusText = Loc.F("Saved {0}.xml", Document.LevelName);
-            if (errors.Count > 0)
-                await AppServices.Dialogs.ShowMessageAsync(Loc.T("Save"), string.Join("\n", errors), MessageKind.Warning);
+            if (Document == document)
+                StatusText = Loc.F("Saved {0}.xml", name);
             return true;
         }
         catch (Exception ex)
@@ -233,6 +233,123 @@ public partial class EditorViewModel
             await AppServices.Dialogs.ShowMessageAsync(Loc.T("Save"), Loc.T("The level could not be saved:\n") + ex.Message, MessageKind.Error);
             return false;
         }
+    }
+
+    private sealed record LevelSave(SavePoint Point, byte[] Data, List<(string, Dictionary<string, string>)> Triggers,
+        List<Services.Projects.StoredSurface> Surfaces);
+
+    private sealed class PendingWrite(LevelSave save, string? path, IStorageFile? external, string name)
+    {
+        public LevelSave Save = save;
+        public readonly string? Path = path;
+        public readonly IStorageFile? External = external;
+        public readonly string Name = name;
+        public Task<byte[]?>? Work;
+    }
+
+    private PendingWrite? _nextWrite;
+
+    private Task<byte[]?> WriteLevelAsync(string? path, IStorageFile? external, string name, bool saveAs = false,
+        bool copy = false, bool play = false)
+    {
+        var point = BeginSave();
+        if (Collab.Editor == this && Collab.LevelSync is { } sync && sync.WaitForHost?.Invoke() != true)
+            sync.Flush(includeSettings: true);
+
+        // Capture everything at the click, even if another save is still writing.
+        bool regular = !saveAs && !copy && !play;
+        var pending = regular ? _nextWrite : null;
+        if (pending != null && (pending.Path != path || pending.External != external || pending.Save.Point.Document != Document))
+            pending = null;
+        if (pending?.Save.Point == point && pending.Work != null)
+            return pending.Work;
+
+        byte[] data = ExportXml(out var errors);
+        if (errors.Count > 0)
+            throw new InvalidDataException(string.Join("\n", errors));
+        var triggers = Document.AllElements().OfType<TriggerElement>()
+            .Where(t => t.VariableTypes.Count > 0)
+            .Select(t => (t.TypeCacheKey, new Dictionary<string, string>(t.VariableTypes))).ToList();
+        var save = new LevelSave(point, data, triggers, CaptureSurfaces());
+
+        // Keep just the latest Ctrl+S behind the write in progress.
+        if (pending?.Work != null)
+        {
+            pending.Save = save;
+            return pending.Work;
+        }
+
+        var request = new PendingWrite(save, path, external, name);
+        _nextWrite = regular ? request : null;
+        return request.Work = WriteCapturedLevelAsync(request, saveAs, copy);
+    }
+
+    private async Task<byte[]?> WriteCapturedLevelAsync(PendingWrite request, bool saveAs, bool copy)
+    {
+        await _levelWrites.WaitAsync();
+        try
+        {
+            if (_nextWrite == request)
+                _nextWrite = null;
+            var save = request.Save;
+            var document = save.Point.Document;
+            if (Document != document || (saveAs && Collab.Editor == this))
+                return null;
+            if (IsGuestLevel && ((!copy && !saveAs) || (request.Path != null &&
+                string.Equals(request.Path, document.FilePath, StringComparison.OrdinalIgnoreCase))))
+                return null;
+
+            var path = request.Path;
+            var external = request.External;
+            if (path != null)
+                await AppServices.FileSystem.WriteAllBytesAsync(path, save.Data);
+            else if (external?.TryGetLocalPath() is { } local && AppServices.FileSystem is NativeFileSystem native)
+                await native.WritePickedFileAsync(local, save.Data);
+            else if (external != null)
+            {
+                await using var stream = await external.OpenWriteAsync();
+                stream.SetLength(0);
+                await stream.WriteAsync(save.Data);
+            }
+            else
+                return null;
+
+            if (saveAs && Document == document && Collab.Editor != this)
+            {
+                document.IsGuestLevel = false;
+                document.FilePath = path;
+                document.ExternalFile = external;
+                document.LevelName = request.Name;
+                OnPropertyChanged(nameof(Title));
+                Hierarchy.Rebuild();
+            }
+
+            string key = path ?? request.Name;
+            Context.EditorCache.SetLevelTriggerTypes(key, save.Triggers);
+            StoreSurfaces(key, save.Surfaces);
+            await Context.EditorCache.SaveAsync();
+            if (!copy && document.FilePath == path && document.ExternalFile == external)
+                MarkSaved(save.Point);
+            return save.Data;
+        }
+        finally
+        {
+            _levelWrites.Release();
+        }
+    }
+
+    private Task<byte[]?> SaveForPlayAsync(string name)
+    {
+        if (IsGuestLevel || Document.ExternalFile != null)
+        {
+            // Never play a copy over a project level with the same name.
+            byte[] data = ExportXml(out var errors);
+            if (errors.Count > 0)
+                throw new InvalidDataException(string.Join("\n", errors));
+            return Task.FromResult<byte[]?>(data);
+        }
+        string target = Document.FilePath ?? VPath.Combine(Project.LevelsFolder, name + ".xml");
+        return WriteLevelAsync(target, null, name, play: true);
     }
 
     [RelayCommand(CanExecute = nameof(CanPlay))]
@@ -248,16 +365,14 @@ public partial class EditorViewModel
         {
             // Saved first, as before: the played level is the level on disk.
             string levelName = Document.LevelName;
-            string target = VPath.Combine(Project.LevelsFolder, levelName + ".xml");
-            byte[] data = ExportXml(out _);
-            await AppServices.FileSystem.CreateDirectoryAsync(Project.LevelsFolder);
-            await AppServices.FileSystem.WriteAllBytesAsync(target, data);
-            if (string.Equals(Document.FilePath, target, StringComparison.Ordinal))
-                MarkSaved();
+            bool empty = !Document.AllElements().Any();
+            byte[]? data = await SaveForPlayAsync(levelName);
+            if (data == null)
+                return;
 
             // An empty level gets a spawn for this run only (the file keeps the level as it is).
             byte[] run = data;
-            if (!Document.AllElements().Any())
+            if (empty)
             {
                 XDocument xml;
                 using (var stream = new MemoryStream(data))

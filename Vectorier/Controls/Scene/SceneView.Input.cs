@@ -24,7 +24,6 @@ internal enum InteractionMode
     ModalMove,
     ModalRotate,
     ModalScale,
-    Stamp,
     DynamicSupport,
     AnimationDirection,
     SnapMove,
@@ -56,6 +55,7 @@ public sealed partial class SceneView
     private Point _startCenter;
     private double _startZoom;
     private bool _dragStarted;
+    private IPointer? _transformPointer;
     private bool _rubberAdd;
     private CancellationTokenSource? _marqueeQuery;
     private List<SceneElement> _targets = new();
@@ -66,7 +66,6 @@ public sealed partial class SceneView
     private Rect _rectStart;
     private Matrix _rectToScreen;
     private char _axis; // 'X', 'Y' or '\0' for modal transforms
-    private bool _altStampArmed;
 
     private EditorTool Tool => _editor?.ActiveTool ?? EditorTool.Move;
 
@@ -143,6 +142,14 @@ public sealed partial class SceneView
         var mods = e.KeyModifiers;
         _lastPointer = pos;
 
+        if (_transformPointer != null && IsTransforming)
+        {
+            if (point.Properties.IsRightButtonPressed)
+                CancelCurrent();
+            e.Handled = true;
+            return;
+        }
+
         // Modal transforms: left confirms, right cancels.
         // Dynamic Editor: drag the custom-ease support handle.
         if (point.Properties.IsLeftButtonPressed && _editor.Dynamics.ActiveTrack is { } dynTrack &&
@@ -160,14 +167,11 @@ public sealed partial class SceneView
         if (point.Properties.IsLeftButtonPressed && _mode == InteractionMode.None && TryStartAnimationDirection(e, pos))
             return;
 
-        if (_mode is InteractionMode.ModalMove or InteractionMode.ModalRotate or InteractionMode.ModalScale or InteractionMode.Stamp)
+        if (_mode is InteractionMode.ModalMove or InteractionMode.ModalRotate or InteractionMode.ModalScale)
         {
             if (point.Properties.IsLeftButtonPressed)
             {
-                bool stamp = _mode == InteractionMode.Stamp;
                 FinishGesture();
-                if (stamp && (mods & KeyModifiers.Alt) != 0)
-                    StartStamp(pos);
             }
             else if (point.Properties.IsRightButtonPressed)
             {
@@ -243,7 +247,7 @@ public sealed partial class SceneView
 
         _pressScreen = pos;
         _dragStarted = false;
-        _altStampArmed = false;
+        _transformPointer = e.Pointer;
         e.Pointer.Capture(this);
         e.Handled = true;
 
@@ -265,12 +269,8 @@ public sealed partial class SceneView
 
         // Gizmo handles win over whatever is below them, Ctrl held or not (Ctrl snaps the transform; elsewhere it
         // adds to the selection). A double click picks the next element underneath, even over the gizmo.
-        bool alt = (mods & KeyModifiers.Alt) != 0;
-        if (e.ClickCount < 2 && (mods & KeyModifiers.Meta) == 0 && (!alt || Tool == EditorTool.Move) && TryStartGizmoDrag(pos))
-        {
-            _altStampArmed = alt;
+        if (e.ClickCount < 2 && (mods & KeyModifiers.Meta) == 0 && TryStartGizmoDrag(pos))
             return;
-        }
         _gizmoHandle = GizmoHandle.None;
 
         // Trapezoid base-height handle.
@@ -287,7 +287,7 @@ public sealed partial class SceneView
         if (Tool == EditorTool.Rect && _editor.HasSelection)
         {
             var zone = RectZone(pos);
-            if (zone != RectHandle.None && (mods & KeyModifiers.Alt) == 0)
+            if (zone != RectHandle.None)
             {
                 _rectHandle = zone;
                 _rectToggle = ctrl || shift;
@@ -320,12 +320,9 @@ public sealed partial class SceneView
             return;
         }
 
-        if (!GizmoTool && (target.IsSelected || alt))
+        if (!GizmoTool && target.IsSelected)
         {
-            if (!target.IsSelected)
-                _editor.Select(target);
             BeginTransform(InteractionMode.Move, _editor.GetTopmostSelection());
-            _altStampArmed = alt;
             return;
         }
 
@@ -400,18 +397,18 @@ public sealed partial class SceneView
     {
         if (Renderer == null || _editor == null)
             return element;
-        var hits = Renderer.HitTestAll(Viewport, screen);
         var current = _editor.ActiveElement;
         if (clickCount < 2)
         {
             // An element reached by double clicking stays selected when clicked again (so it can be dragged and the
             // next double click continues from it). Anything else: the click picks by priority.
             if (current is { IsSelected: true } && ReferenceEquals(current, _cyclePick)
-                && hits.Any(h => ReferenceEquals(h, current) || h.IsDescendantOf(current)))
+                && Renderer.HitTestAll(Viewport, screen).Any(h => ReferenceEquals(h, current) || h.IsDescendantOf(current)))
                 return current;
             _cyclePick = null;
             return element;
         }
+        var hits = Renderer.HitTestAll(Viewport, screen);
         // Cycle from the top: loose elements in front, then the first Object reached (its elements, then the Object
         // itself). An Object hides whatever is behind it, so elements outside it further down are never reached.
         _cyclePoint = screen;
@@ -523,7 +520,6 @@ public sealed partial class SceneView
             case InteractionMode.ModalMove:
             case InteractionMode.ModalRotate:
             case InteractionMode.ModalScale:
-            case InteractionMode.Stamp:
                 ApplyTransform(pos, e.KeyModifiers);
                 return;
             case InteractionMode.SnapMove:
@@ -538,12 +534,6 @@ public sealed partial class SceneView
                 return;
             _dragStarted = true;
             _editor.BeginGesture();
-            if (_altStampArmed)
-            {
-                var copies = _editor.DuplicateSelection();
-                _editor.Select(copies);
-                _targets = _editor.GetTopmostSelection();
-            }
             _memento = new TransformMemento(_targets);
         }
         else if (_memento == null)
@@ -702,6 +692,8 @@ public sealed partial class SceneView
                     // Read before releasing the capture: that raises OnPointerCaptureLost, which already resets _mode.
                     var released = _mode;
                     bool dragged = _dragStarted;
+                    if (dragged)
+                        CommitRepeats();
                     e.Pointer.Capture(null);
                     if (dragged)
                     {
@@ -722,10 +714,6 @@ public sealed partial class SceneView
                              e.InitialPressMouseButton == MouseButton.Left &&
                              Math.Abs(pos.X - _pressScreen.X) < DragThreshold && Math.Abs(pos.Y - _pressScreen.Y) < DragThreshold)
                         PickRectClick();
-                    // Keep Alt held after an Alt-drag to keep stamping duplicates.
-                    if (dragged && _altStampArmed && (e.KeyModifiers & KeyModifiers.Alt) != 0)
-                        StartStamp(pos);
-                    _altStampArmed = false;
                     UpdateCursor(pos);
                     InvalidateVisual();
                     return;
@@ -736,6 +724,8 @@ public sealed partial class SceneView
     protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
     {
         base.OnPointerCaptureLost(e);
+        _transformPointer = null;
+        _repeatOffsets.Clear();
         _dragWrapOffset = default;
         EndPaintStroke();
         CancelShapeDrag();

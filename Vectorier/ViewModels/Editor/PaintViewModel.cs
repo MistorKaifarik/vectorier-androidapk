@@ -147,6 +147,7 @@ public sealed partial class PaintViewModel : ObservableObject
             canvas.ClipToOriginal = ClipToBounds && targets.Count > 0;
         OnPropertyChanged(nameof(Canvas));
         OnPropertyChanged(nameof(IsActive));
+        _editor.RaiseHistoryChanged();
         OnPropertyChanged(nameof(IsNew));
         OnPropertyChanged(nameof(IsMerge));
         OnPropertyChanged(nameof(CanClip));
@@ -373,6 +374,7 @@ public sealed partial class PaintViewModel : ObservableObject
         Canvas.ClipToOriginal = ClipToBounds && !IsNew;
         Canvas.BeginStroke(Settings, Canvas.LevelToCanvas(level));
         IsStroking = true;
+        _editor.RaiseHistoryChanged();
         _editor.InvalidateScene();
     }
 
@@ -397,6 +399,7 @@ public sealed partial class PaintViewModel : ObservableObject
         if (Canvas == null || !IsStroking)
             return;
         Canvas.EndStroke();
+        _editor.RaiseHistoryChanged();
         IsStroking = false;
         OnPropertyChanged(nameof(SessionTitle));
         _editor.InvalidateScene();
@@ -412,26 +415,31 @@ public sealed partial class PaintViewModel : ObservableObject
         Canvas.ClipToOriginal = ClipToBounds && !IsNew;
         var toCanvas = Canvas.CanvasToLevel.Invert();
         Canvas.FillShape(Settings, level.Select(p => toCanvas.Transform(p)).ToList());
+        _editor.RaiseHistoryChanged();
         OnPropertyChanged(nameof(SessionTitle));
         _editor.InvalidateScene();
     }
 
     /// <summary>Ctrl+Z while painting: takes back the last stroke.</summary>
-    public bool Undo()
+    public bool Undo() => ApplyStrokeHistory(false);
+    public bool Redo() => ApplyStrokeHistory(true);
+
+    private bool ApplyStrokeHistory(bool redo)
     {
         if (Canvas == null)
             return false;
         if (IsApplying)
             return true;
-        if (Canvas.Undo())
+        if (redo ? Canvas.Redo() : Canvas.Undo())
         {
+            _editor.RaiseHistoryChanged();
             OnPropertyChanged(nameof(SessionTitle));
             _editor.InvalidateScene();
-            _editor.StatusText = Loc.T("Stroke undone");
+            _editor.StatusText = Loc.T(redo ? "Stroke redone" : "Stroke undone");
         }
         else
         {
-            _editor.StatusText = Loc.T("Nothing to undo in this painting");
+            _editor.StatusText = Loc.T(redo ? "Nothing to redo in this painting" : "Nothing to undo in this painting");
         }
         return true;
     }

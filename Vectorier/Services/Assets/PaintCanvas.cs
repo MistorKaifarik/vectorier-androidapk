@@ -53,6 +53,10 @@ public sealed class PaintCanvas(Matrix canvasToLevel, PixelRect original = defau
     private readonly Dictionary<(int X, int Y), PaintTile> _tiles = new();
     private readonly HashSet<PaintTile> _touched = new();
     private readonly List<List<PaintTile.UndoStep>> _undo = new();
+    private readonly List<List<PaintTile.UndoStep>> _redo = new();
+
+    public bool CanUndo => _lastDab == null && _undo.Count > 0;
+    public bool CanRedo => _lastDab == null && _redo.Count > 0;
 
     private BrushSettings _brush;
     private Point? _lastDab;
@@ -162,19 +166,25 @@ public sealed class PaintCanvas(Matrix canvasToLevel, PixelRect original = defau
         _touched.Clear();
         if (step.Count == 0)
             return;
+        _redo.Clear();
         _undo.Add(step);
         if (_undo.Count > 40)
             _undo.RemoveAt(0);
         RefreshBounds();
     }
 
-    public bool Undo()
+    public bool Undo() => SwapStep(_undo, _redo);
+    public bool Redo() => SwapStep(_redo, _undo);
+
+    private bool SwapStep(List<List<PaintTile.UndoStep>> from, List<List<PaintTile.UndoStep>> to)
     {
-        if (_lastDab != null || _undo.Count == 0)
+        if (_lastDab != null || from.Count == 0)
             return false;
-        foreach (var patch in _undo[^1])
-            patch.Restore();
-        _undo.RemoveAt(_undo.Count - 1);
+        var step = from[^1];
+        foreach (var patch in step)
+            patch.Swap();
+        from.RemoveAt(from.Count - 1);
+        to.Add(step);
         RefreshBounds();
         return true;
     }

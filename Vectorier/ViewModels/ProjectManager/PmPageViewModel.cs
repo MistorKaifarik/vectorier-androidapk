@@ -36,7 +36,7 @@ public abstract partial class PmPageViewModel : ViewModelBase
     [ObservableProperty] private string _searchText = string.Empty;
     [ObservableProperty] private bool _isLoading;
 
-    private bool _loaded;
+    [ObservableProperty] private bool _isLoaded;
 
     partial void OnSearchTextChanged(string value) => ApplyFilter();
 
@@ -45,29 +45,61 @@ public abstract partial class PmPageViewModel : ViewModelBase
     /// <summary>Called when another category is selected (stops sound previews, for example).</summary>
     public virtual void OnDeactivated() { }
 
-    public async Task EnsureLoadedAsync()
-    {
-        if (_loaded)
-            return;
-        _loaded = true;
-        await ReloadAsync();
-    }
+    private readonly System.Threading.SemaphoreSlim _loadGate = new(1, 1);
+
+    public Task<bool> EnsureLoadedAsync() => LoadPageAsync(false);
 
     [RelayCommand]
-    public async Task ReloadAsync()
+    public Task ReloadAsync() => LoadPageAsync(true);
+
+    private async Task<bool> LoadPageAsync(bool reload)
     {
-        IsLoading = true;
+        await _loadGate.WaitAsync();
         try
         {
+            if (IsLoaded && !reload)
+                return true;
+            IsLoading = true;
+            IsLoaded = false;
             await LoadAsync();
+            IsLoaded = true;
+            return true;
         }
         catch (Exception ex)
         {
             await AppServices.Dialogs.ShowMessageAsync(Title, Loc.T("Failed to load:\n") + ex.Message, MessageKind.Error);
+            return false;
         }
         finally
         {
             IsLoading = false;
+            _loadGate.Release();
+        }
+    }
+
+    private int _thumbnailBatch;
+
+    protected void LoadThumbnails<T>(System.Collections.Generic.IList<T> items, Func<T, Task> load)
+    {
+        int batch = ++_thumbnailBatch;
+        int next = 0;
+        for (int i = 0; i < 4 && next < items.Count; i++)
+            _ = LoadNextAsync();
+
+        async Task LoadNextAsync()
+        {
+            while (batch == _thumbnailBatch && next < items.Count)
+            {
+                var item = items[next++];
+                try
+                {
+                    await load(item);
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine(ex);
+                }
+            }
         }
     }
 

@@ -155,12 +155,12 @@ public sealed partial class LevelsPageViewModel : PmPageViewModel
                     DisplayName = Localization.Get(level.Name) ?? string.Empty,
                 };
                 _allItems.Add(item);
-                _ = LoadItemThumbnailAsync(item);
             }
         }
 
         _suppress = false;
         ApplyFilter();
+        LoadThumbnails(_allItems, LoadItemThumbnailAsync);
         SelectedItem = keep == null ? null : Items.FirstOrDefault(i => i.Name == keep);
     }
 
@@ -177,8 +177,7 @@ public sealed partial class LevelsPageViewModel : PmPageViewModel
             Items.Add(item);
         }
         CountText = IsStoryMode ? Loc.F("Story levels: {0}", Items.Count) : Loc.F("Bonus levels: {0}", Items.Count);
-        if (selected != null && Items.Contains(selected))
-            SelectedItem = selected;
+        SelectedItem = selected != null && Items.Contains(selected) ? selected : null;
     }
 
     public void SelectLevelByName(string name)
@@ -199,21 +198,30 @@ public sealed partial class LevelsPageViewModel : PmPageViewModel
         item.HasXml = await AppServices.FileSystem.FileExistsAsync(Ops.XmlPathFor(item.Name));
     }
 
+    private int _selectionRevision;
+
     private async Task RefreshSelectionDetailsAsync()
     {
+        int revision = ++_selectionRevision;
         var item = SelectedItem;
+        LargeThumbnail = null;
+        XmlPathText = string.Empty;
         if (item == null)
-        {
-            LargeThumbnail = null;
-            XmlPathText = string.Empty;
             return;
-        }
+
+        string xml = Ops.XmlPathFor(item.Name);
+        bool exists = await AppServices.FileSystem.FileExistsAsync(xml);
+        if (revision != _selectionRevision)
+            return;
+        item.HasXml = exists;
+        XmlPathText = exists ? xml : string.Empty;
 
         string? path = await Ops.FindThumbnailAsync(Ops.StoriesIconFolder, item.Name);
-        LargeThumbnail = path == null ? null : await ImageLoader.LoadAsync(AppServices.FileSystem, path, 512);
-        string xml = Ops.XmlPathFor(item.Name);
-        item.HasXml = await AppServices.FileSystem.FileExistsAsync(xml);
-        XmlPathText = item.HasXml ? xml : string.Empty;
+        var image = path == null ? null : await ImageLoader.LoadAsync(AppServices.FileSystem, path, 512);
+        if (revision == _selectionRevision)
+            LargeThumbnail = image;
+        else
+            image?.Dispose();
     }
 
     private void BuildTrackEditor()
@@ -226,7 +234,7 @@ public sealed partial class LevelsPageViewModel : PmPageViewModel
         }
 
         var data = IsHunterMode ? item.Level.Hunter : item.Level.Common;
-        Track = new TrackEditorViewModel(data, SaveSoon,
+        Track = new TrackEditorViewModel(data, Owner.SaveTracksSoon,
             () => List.AllLevels.Select(l => l.Name),
             () => List.Locations.Select(l => l.Name),
             _tricks,
@@ -258,26 +266,6 @@ public sealed partial class LevelsPageViewModel : PmPageViewModel
 
     // ================= SAVING ================= //
 
-    private bool _saveQueued;
-
-    /// <summary>Changes are written right away (debounced), as the Unity Project Manager does.</summary>
-    private async void SaveSoon()
-    {
-        if (_saveQueued)
-            return;
-        _saveQueued = true;
-        await Task.Delay(300);
-        _saveQueued = false;
-        try
-        {
-            await Ops.SaveAllAsync();
-        }
-        catch (Exception ex)
-        {
-            await ShowErrorAsync(Loc.T("Save"), ex);
-        }
-    }
-
     [RelayCommand]
     public async Task CommitDisplayNameAsync()
     {
@@ -286,7 +274,7 @@ public sealed partial class LevelsPageViewModel : PmPageViewModel
             return;
         item.DisplayName = EditDisplayName;
         Localization.Set(item.Name, EditDisplayName);
-        await Localization.SaveAsync();
+        await Owner.SaveLocalizationAsync();
     }
 
     async partial void OnEditLocationChanged(string? value)
@@ -301,7 +289,7 @@ public sealed partial class LevelsPageViewModel : PmPageViewModel
         await RunAsync(Loc.T("Move Level"), async () =>
         {
             await Ops.MoveToLocationAsync(item.Level, target, item.Level.Mode);
-            await Ops.SaveAllAsync();
+            await Owner.SaveLevelsAsync();
             string name = item.Level.Name;
             RebuildItems();
             SelectedItem = Items.FirstOrDefault(i => i.Name == name);
@@ -344,7 +332,7 @@ public sealed partial class LevelsPageViewModel : PmPageViewModel
             if (location == null)
                 return;
             var level = Ops.CreateLevel(location, Mode);
-            await Ops.SaveAllAsync();
+            await Owner.SaveLevelsAsync();
             RebuildItems();
             SelectedItem = Items.FirstOrDefault(i => i.Name == level.Name);
             Owner.Locations.MarkDirty();
@@ -365,7 +353,7 @@ public sealed partial class LevelsPageViewModel : PmPageViewModel
         await RunAsync(Loc.T("Delete Level"), async () =>
         {
             await Ops.DeleteLevelAsync(item.Level);
-            await Ops.SaveAllAsync();
+            await Owner.SaveLevelsAsync();
             SelectedItem = null;
             RebuildItems();
             Owner.Locations.MarkDirty();
@@ -381,7 +369,7 @@ public sealed partial class LevelsPageViewModel : PmPageViewModel
         await RunAsync(Loc.T("Duplicate Level"), async () =>
         {
             var copy = await Ops.DuplicateLevelAsync(item.Level);
-            await Ops.SaveAllAsync();
+            await Owner.SaveLevelsAsync();
             RebuildItems();
             SelectedItem = Items.FirstOrDefault(i => i.Name == copy.Name);
             Owner.Locations.MarkDirty();
@@ -415,7 +403,7 @@ public sealed partial class LevelsPageViewModel : PmPageViewModel
                 await StorageImport.CopyFileAsync(AppServices.FileSystem, file, Ops.XmlPathFor(level.Name));
                 last = level;
             }
-            await Ops.SaveAllAsync();
+            await Owner.SaveLevelsAsync();
             RebuildItems();
             if (last != null)
                 SelectedItem = Items.FirstOrDefault(i => i.Name == last.Name);
@@ -437,7 +425,7 @@ public sealed partial class LevelsPageViewModel : PmPageViewModel
         await RunAsync(Loc.T("Reorder Level"), async () =>
         {
             await Ops.MoveWithinGroupAsync(item.Level, direction);
-            await Ops.SaveAllAsync();
+            await Owner.SaveLevelsAsync();
             string name = item.Level.Name;
             RebuildItems();
             SelectedItem = Items.FirstOrDefault(i => i.Name == name);
@@ -488,8 +476,13 @@ public sealed partial class LevelsPageViewModel : PmPageViewModel
             return;
         if (!await AppServices.Dialogs.ConfirmAsync(Loc.T("Level XML"), Loc.F("Delete {0}.xml?\nThe level entry itself is kept.", item.Name), Loc.T("Delete"), Loc.T("Cancel"), MessageKind.Warning))
             return;
-        await AppServices.FileSystem.DeleteFileAsync(Ops.XmlPathFor(item.Name));
-        await RefreshSelectionDetailsAsync();
+        await RunAsync(Loc.T("Level XML"), async () =>
+        {
+            await AppServices.FileSystem.DeleteFileAsync(Ops.XmlPathFor(item.Name));
+            item.HasXml = false;
+            if (item == SelectedItem)
+                await RefreshSelectionDetailsAsync();
+        });
     }
 
     [RelayCommand(CanExecute = nameof(HasSelection))]
@@ -537,7 +530,7 @@ public sealed partial class LevelsPageViewModel : PmPageViewModel
             dialog.Apply();
             await RunAsync(Loc.T("Templates"), async () =>
             {
-                await List.SaveAsync();
+                await Owner.SaveLevelsAsync();
                 BuildTrackEditor();
             });
         }

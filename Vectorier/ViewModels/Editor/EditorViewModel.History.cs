@@ -18,7 +18,7 @@ public sealed partial class EditorViewModel
 {
     private const int MaxUndo = 100;
 
-    private sealed record HistoryEntry(SceneDocument.Snapshot State, int Version, int[] Selection, object? Dynamics, int RemoteMark = 0);
+    private sealed record HistoryEntry(SceneDocument.Snapshot State, int Version, (int Id, long SyncId)[] Selection, object? Dynamics, int RemoteMark = 0);
 
     /// <summary>
     /// Live Collaboration: how many edits from other people have been applied so far, and how to apply again those
@@ -45,18 +45,22 @@ public sealed partial class EditorViewModel
     private static readonly TimeSpan CommitDelay = TimeSpan.FromMilliseconds(450);
     private readonly HashSet<SceneElement> _tracked = new();
 
-    public bool CanUndo => _undo.Count > 0 || _pending;
-    public bool CanRedo => !_pending && _redo.Count > 0;
+    // These switches live in the Hierarchy, even when Undo temporarily removes the element.
+    private Dictionary<int, (bool Expanded, bool Hidden, bool Locked)> _hierarchyFlags = new();
+
+    public bool CanUndo => Paint?.Canvas?.CanUndo ?? (_undo.Count > 0 || _pending);
+    public bool CanRedo => Paint?.Canvas?.CanRedo ?? (!_pending && _redo.Count > 0);
 
     private void ResetHistory()
     {
         _undo.Clear();
         _redo.Clear();
+        _hierarchyFlags = new();
         _pending = false;
         _commitTimer?.Stop();
         _gestureDepth = 0;
         _version = ++_versionCounter;
-        _savedVersion = Document.HasLocation ? _version : -1;
+        _savedVersion = Document.HasLocation || Document.Roots.Count == 0 ? _version : -1;
         _baseline = CaptureEntry();
         IsDirty = !Document.HasLocation && Document.Roots.Count > 0;
         RaiseHistoryChanged();
@@ -68,7 +72,7 @@ public sealed partial class EditorViewModel
         // contain a pose previewed by the Dynamic Editor.
         var dynamics = Dynamics.CaptureState();
         using (Dynamics.SuspendPreview())
-            return new(Document.CreateSnapshot(), _version, Selection.Select(e => e.Id).ToArray(), dynamics, RemoteEditCount?.Invoke() ?? 0);
+            return new(Document.CreateSnapshot(), _version, Selection.Select(e => (e.Id, e.SyncId)).ToArray(), dynamics, RemoteEditCount?.Invoke() ?? 0);
     }
 
     /// <summary>
@@ -82,11 +86,70 @@ public sealed partial class EditorViewModel
             _baseline = _baseline with { Dynamics = Dynamics.CaptureState() };
     }
 
-    private void MarkSaved()
+    // Snapshots from before hosting must refer to the same elements as the live level.
+    internal void PrepareHostHistory(Func<long> newId)
+    {
+        if (_baseline == null)
+            return;
+        var ids = Document.AllElements().ToDictionary(e => e.Id, e => e.SyncId);
+        foreach (var entry in _undo.Concat(_redo).Append(_baseline))
+        {
+            foreach (var element in entry.State.Roots.SelectMany(SceneDocument.Walk))
+            {
+                if (element is ImageElement { SurfaceOwner: not 0 })
+                    continue;
+                if (!ids.TryGetValue(element.Id, out long id))
+                    ids[element.Id] = id = newId();
+                element.SyncId = id;
+            }
+        }
+    }
+
+    // Don't restore a snapshot if we no longer have the other users' edits needed to bring it up to date.
+    internal void TrimCollabHistory(int oldestMark, bool leaving = false)
+    {
+        if (_baseline == null)
+            return;
+
+        _undo.RemoveAll(e => e.RemoteMark < oldestMark);
+        _redo.RemoveAll(e => e.RemoteMark < oldestMark);
+        if (_baseline.RemoteMark < oldestMark)
+        {
+            _version = ++_versionCounter;
+            _baseline = CaptureEntry();
+        }
+        if (leaving)
+        {
+            _baseline = _baseline with { RemoteMark = 0 };
+            for (int i = 0; i < _undo.Count; i++)
+                _undo[i] = _undo[i] with { RemoteMark = 0 };
+            for (int i = 0; i < _redo.Count; i++)
+                _redo[i] = _redo[i] with { RemoteMark = 0 };
+        }
+        RaiseHistoryChanged();
+    }
+
+    // A save can finish after the next edit, including one from another user.
+    private readonly record struct SavePoint(SceneDocument Document, int Version, int RemoteMark);
+
+    private SavePoint BeginSave()
     {
         CommitPending();
-        _savedVersion = _version;
-        IsDirty = false;
+        int mark = RemoteEditCount?.Invoke() ?? 0;
+        if (_baseline != null && _baseline.RemoteMark != mark)
+        {
+            _version = ++_versionCounter;
+            _baseline = CaptureEntry();
+        }
+        return new SavePoint(Document, _version, mark);
+    }
+
+    private void MarkSaved(SavePoint saved)
+    {
+        if (Document != saved.Document)
+            return;
+        _savedVersion = saved.Version;
+        IsDirty = _pending || _version != saved.Version || (RemoteEditCount?.Invoke() ?? 0) != saved.RemoteMark;
     }
 
     /// <summary>Runs an action without recording it (render-time fills, selection state...).</summary>
@@ -123,7 +186,7 @@ public sealed partial class EditorViewModel
     private void RememberSelection()
     {
         if (!_pending && !_restoring && _suppressTracking == 0 && _gestureDepth == 0 && _baseline != null)
-            _baseline = _baseline with { Selection = Selection.Select(e => e.Id).ToArray() };
+            _baseline = _baseline with { Selection = Selection.Select(e => (e.Id, e.SyncId)).ToArray() };
     }
 
     /// <summary>Outside a gesture, commits after a short pause so a burst of changes is one step.</summary>
@@ -238,6 +301,11 @@ public sealed partial class EditorViewModel
     {
         if (IsInGesture || _restoring)
             return;
+        if (Paint.IsActive)
+        {
+            Paint.Redo();
+            return;
+        }
         CommitPending();
         if (_redo.Count == 0 || _baseline == null)
             return;
@@ -254,22 +322,18 @@ public sealed partial class EditorViewModel
         try
         {
             var previousSets = (Document.Settings.CitySets.ToList(), Document.Settings.GroundSets.ToList());
-            // The Hierarchy keeps what was expanded (elements are recreated from the snapshot).
-            var expanded = Document.AllElements().Where(e => e.IsExpanded).Select(e => e.Id).ToHashSet();
-            var hidden = Document.AllElements().Where(e => e.IsHidden).Select(e => e.Id).ToHashSet();
-            var locked = Document.AllElements().Where(e => e.IsLocked).Select(e => e.Id).ToHashSet();
             using (SuppressTracking())
             {
                 ClearSelectionSilently();
+                _surfacePending.Clear();
                 Document.RestoreSnapshot(entry.State);
                 foreach (var element in Document.AllElements())
                 {
-                    if (expanded.Contains(element.Id))
-                        element.IsExpanded = true;
-                    if (hidden.Contains(element.Id))
-                        element.IsHidden = true;
-                    if (locked.Contains(element.Id))
-                        element.IsLocked = true;
+                    if (element is PlatformElement { Surface: { } surface } platform &&
+                        platform.SurfaceBuiltKey != Services.Assets.PlatformSurface.BuildKey(platform, surface))
+                        RequestSurfaceRebuild(platform);
+                    if (_hierarchyFlags.TryGetValue(element.Id, out var state))
+                        (element.IsExpanded, element.IsHidden, element.IsLocked) = state;
                 }
             }
             // Others' edits made after this snapshot stay (only your own changes are undone).
@@ -277,7 +341,8 @@ public sealed partial class EditorViewModel
             {
                 using (SuppressTracking())
                     ReapplyRemoteEditsSince(entry.RemoteMark);
-                entry = entry with { RemoteMark = RemoteEditCount() };
+                // Redo can put this entry back on the undo stack. Keep the edits we just replayed.
+                entry = entry with { State = Document.CreateSnapshot(), RemoteMark = RemoteEditCount(), Version = ++_versionCounter };
             }
             _baseline = entry;
             _version = entry.Version;
@@ -303,7 +368,7 @@ public sealed partial class EditorViewModel
         }
     }
 
-    private void RaiseHistoryChanged()
+    internal void RaiseHistoryChanged()
     {
         OnPropertyChanged(nameof(CanUndo));
         OnPropertyChanged(nameof(CanRedo));
@@ -363,6 +428,8 @@ public sealed partial class EditorViewModel
 
         if (e.PropertyName != null && UiOnlyProperties.Contains(e.PropertyName))
         {
+            if (e.PropertyName is nameof(SceneElement.IsExpanded) or nameof(SceneElement.IsHidden) or nameof(SceneElement.IsLocked))
+                _hierarchyFlags[element.Id] = (element.IsExpanded, element.IsHidden, element.IsLocked);
             if (e.PropertyName == nameof(SceneElement.IsExpanded))
                 Hierarchy.Rebuild();
             else if (e.PropertyName == nameof(SceneElement.IsHidden))

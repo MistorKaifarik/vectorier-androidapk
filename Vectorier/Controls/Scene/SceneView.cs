@@ -14,7 +14,7 @@ namespace Vectorier.Controls.Scene;
 
 /// <summary>
 /// The Scene view: draws the level with parallax and handles selection, the transform tools, placement,
-/// Blender-style G/R/S, Alt-drag duplication and navigation (right drag pans, Ctrl + right drag zooms).
+/// Blender-style G/R/S, Alt-drag repeats and navigation (right drag pans, Alt + right drag zooms).
 /// </summary>
 public sealed partial class SceneView : Control, IInternalDropTarget
 {
@@ -82,8 +82,10 @@ public sealed partial class SceneView : Control, IInternalDropTarget
     {
         if (_editor != null)
         {
+            StopTransformForSceneChange();
             _editor.SceneInvalidated -= InvalidateVisual;
             _editor.PlacementPreviewReset -= ClearGhost;
+            _editor.BeforeCollabChange -= OnBeforeCollabChange;
             _editor.StructureChanged -= OnStructureChanged;
             _editor.ElementChanged -= OnElementChanged;
             _editor.FrameRequested -= Frame;
@@ -105,6 +107,7 @@ public sealed partial class SceneView : Control, IInternalDropTarget
             Renderer.RedrawRequested += () => Dispatcher.UIThread.Post(InvalidateVisual, DispatcherPriority.Render);
             editor.SceneInvalidated += InvalidateVisual;
             editor.PlacementPreviewReset += ClearGhost;
+            editor.BeforeCollabChange += OnBeforeCollabChange;
             editor.StructureChanged += OnStructureChanged;
             editor.ElementChanged += OnElementChanged;
             editor.FrameRequested += Frame;
@@ -261,10 +264,12 @@ public sealed partial class SceneView : Control, IInternalDropTarget
         InvalidateVisual();
     }
 
-    private void FrameRect(Rect rect)
+    internal void FrameRect(Rect rect)
     {
         if (Bounds.Width <= 0 || Bounds.Height <= 0)
             return;
+        StopFrameAnimation();
+        _framedOnce = true;
         _center = rect.Center;
         double w = Math.Max(rect.Width, 50), h = Math.Max(rect.Height, 50);
         Zoom = Math.Clamp(Math.Min(Bounds.Width / (w * 1.2), Bounds.Height / (h * 1.2)), 0.01, 8);
@@ -383,6 +388,8 @@ public sealed partial class SceneView : Control, IInternalDropTarget
         using (context.PushClip(new Rect(size)))
         {
             Renderer.Render(context, viewport, c => RenderMoveVisualizerModel(c, viewport));
+            if (_repeatOffsets.Count > 0)
+                Renderer.RenderRepeats(context, viewport, _repeatTargets, _repeatOffsets);
             RenderMoveVisualizer(context, viewport);
             RenderPaintCanvas(context, viewport);
             // Others' selections first: this user's own outline stays on top.

@@ -117,9 +117,16 @@ public sealed partial class GearsPageViewModel : ShopPageViewModel
         });
         if (files.Count == 0)
             return;
-        await StorageImport.CopyFileAsync(AppServices.FileSystem, files[0], ModelPath(item.Name));
-        ProjectContext.For(Project).Models.Invalidate(item.Name);
-        await LoadImagesAsync(item);
+        try
+        {
+            await StorageImport.CopyFileAsync(AppServices.FileSystem, files[0], ModelPath(item.Name));
+            ProjectContext.For(Project).Models.Invalidate(item.Name);
+            await LoadImagesAsync(item);
+        }
+        catch (Exception ex)
+        {
+            await ShowErrorAsync(Title, ex);
+        }
     }
 
     protected override async Task RenameAssetsAsync(ShopItemViewModel item, string oldName, string newName)

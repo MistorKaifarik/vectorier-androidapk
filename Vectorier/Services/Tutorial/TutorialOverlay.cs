@@ -25,6 +25,7 @@ public sealed class TutorialOverlay : Canvas, ICustomHitTest
     private readonly TextBlock _section;
     private readonly TextBlock _title;
     private readonly TextBlock _text;
+    private readonly ScrollViewer _instructions;
     private readonly TextBlock _progress;
     private readonly Button _next;
     private readonly Button _exit;
@@ -62,6 +63,12 @@ public sealed class TutorialOverlay : Canvas, ICustomHitTest
         buttons.Children.Add(_next);
         buttons.Children.Add(_progress);
 
+        DockPanel.SetDock(buttons, Dock.Bottom);
+        _instructions = new ScrollViewer
+        {
+            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
+            Content = new StackPanel { Spacing = 6, Children = { _section, _title, _text } },
+        };
         _card = new Border
         {
             Width = 380,
@@ -69,7 +76,7 @@ public sealed class TutorialOverlay : Canvas, ICustomHitTest
             // A plain window-like box: thin neutral border, slightly rounded corners, no shadow.
             CornerRadius = new CornerRadius(3),
             BorderThickness = new Thickness(1),
-            Child = new StackPanel { Spacing = 6, Children = { _section, _title, _text, buttons } },
+            Child = new DockPanel { Children = { buttons, _instructions } },
         };
         _card.Bind(Border.BackgroundProperty, _card.GetResourceObservable("AppPanelBackground"));
         _card.Bind(Border.BorderBrushProperty, _card.GetResourceObservable("AppBorderStrong"));
@@ -95,6 +102,8 @@ public sealed class TutorialOverlay : Canvas, ICustomHitTest
         _card.IsVisible = true;
         _section.Text = section;
         _section.IsVisible = !string.IsNullOrEmpty(section);
+        if (_title.Text != title || _text.Text != text)
+            _instructions.Offset = default;
         _title.Text = title;
         _title.IsVisible = !string.IsNullOrEmpty(title);
         _text.Text = text;
@@ -102,8 +111,9 @@ public sealed class TutorialOverlay : Canvas, ICustomHitTest
         _next.IsVisible = nextText != null;
         _exit.Content = exitText;
         _progress.Text = progress;
-        bool changed = interactive != _interactive || dimmed != _dimmed || !holes.SequenceEqual(_holes);
-        _holes = holes.Select(h => h.Inflate(HolePadding)).ToList();
+        var padded = holes.Select(h => h.Inflate(HolePadding)).ToList();
+        bool changed = dimmed != _dimmed || !padded.SequenceEqual(_holes);
+        _holes = padded;
         _interactive = interactive;
         _dimmed = dimmed;
         PlaceCard();
@@ -130,6 +140,8 @@ public sealed class TutorialOverlay : Canvas, ICustomHitTest
     {
         if (!_card.IsVisible || Bounds.Width <= 0)
             return;
+        _card.Width = Math.Min(380, Math.Max(1, Bounds.Width - 24));
+        _card.MaxHeight = Math.Max(1, Bounds.Height - 24);
         _card.Measure(Size.Infinity);
         var c = _card.DesiredSize;
         var area = new Rect(Bounds.Size).Deflate(12);
@@ -159,6 +171,7 @@ public sealed class TutorialOverlay : Canvas, ICustomHitTest
                 at = corners.OrderByDescending(p => Distance(new Rect(p, c).Center, u.Center)).First();
             }
         }
+        at = Clamp(at, c, area);
         SetLeft(_card, Math.Round(at.X));
         SetTop(_card, Math.Round(at.Y));
     }

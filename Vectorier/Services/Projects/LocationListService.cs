@@ -45,7 +45,7 @@ public sealed class LocationListService
         if (await _fs.FileExistsAsync(_path))
         {
             try { _doc = XmlHelpers.ParseDocument(await _fs.ReadAllBytesAsync(_path)); }
-            catch { _doc = new XDocument(new XElement("LocationList", new XElement("Locations"))); }
+            catch (System.Exception ex) { throw new System.IO.InvalidDataException($"{_path}: {ex.Message}", ex); }
         }
 
         var root = _doc.Root!;

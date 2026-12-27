@@ -10,6 +10,54 @@ namespace Vectorier.Controls.Scene;
 /// <summary>Live Collaboration: the others' pointers (a circle with their name) and what they have selected, in their colors.</summary>
 public sealed partial class SceneView
 {
+    private bool HasTransformTargets => IsModal || _mode is InteractionMode.Move or InteractionMode.Rotate or
+        InteractionMode.Scale or InteractionMode.RectTransform or InteractionMode.TrapezoidBase;
+
+    // A drag must not restore old coordinates or bring back an element a teammate just deleted.
+    private void OnBeforeCollabChange(IReadOnlyList<LevelOp>? edits)
+    {
+        if (!HasTransformTargets)
+            return;
+
+        if (edits != null)
+        {
+            var changed = new HashSet<long>();
+            var parents = new HashSet<long>();
+            foreach (var op in edits)
+            {
+                if (op.Id != 0) changed.Add(op.Id);
+                if (op.Parent != 0) parents.Add(op.Parent);
+            }
+
+            bool Affected(SceneElement target)
+            {
+                for (var parent = target.Parent; parent != null; parent = parent.Parent)
+                    if (changed.Contains(parent.SyncId))
+                        return true;
+                foreach (var element in SceneDocument.Walk(target))
+                    if (changed.Contains(element.SyncId) || parents.Contains(element.SyncId))
+                        return true;
+                return false;
+            }
+
+            if (!_targets.Exists(Affected))
+                return;
+        }
+
+        StopTransformForSceneChange();
+    }
+
+    private void StopTransformForSceneChange()
+    {
+        if (!HasTransformTargets)
+            return;
+        bool started = _memento != null;
+        ResetTransform();
+        if (started)
+            _editor?.EndGesture();
+        InvalidateVisual();
+    }
+
     private static readonly Typeface PresenceTypeface = new("Inter, Segoe UI, Arial", FontStyle.Normal, FontWeight.SemiBold);
     private readonly Dictionary<uint, (IBrush Brush, Pen Pen)> _presencePaints = new();
 

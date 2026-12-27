@@ -71,7 +71,7 @@
                 <Panel>
                     <TextBlock Classes="dim" HorizontalAlignment="Center" Text="{l:Tr 'Select a project from the list to view its details.'}"
                                IsVisible="{Binding !HasSelection}" />
-                    <ScrollViewer IsVisible="{Binding HasSelection}">
+                    <ScrollViewer IsVisible="{Binding HasSelection}" IsEnabled="{Binding !LoadingDetails}">
                         <StackPanel Margin="16" Spacing="4" MaxWidth="640">
                             <Button Padding="0" Background="Transparent" BorderThickness="0" HorizontalAlignment="Stretch"
                                     Command="{Binding ChangeThumbnailCommand}" ToolTip.Tip="{l:Tr 'Change thumbnail&#10;Recommended: 960 × 540'}">
@@ -95,10 +95,10 @@
                             <TextBlock Classes="error" Text="{Binding NameError}" IsVisible="{Binding NameError, Converter={x:Static ObjectConverters.IsNotNull}}" />
 
                             <TextBlock Classes="label" Text="{l:Tr 'Author'}" Margin="0,8,0,2" />
-                            <TextBox x:Name="AuthorBox" Text="{Binding Author}" />
+                            <TextBox x:Name="AuthorBox" IsEnabled="{Binding CanEditMetadata}" Text="{Binding Author}" />
 
                             <TextBlock Classes="label" Text="{l:Tr 'Description'}" Margin="0,8,0,2" />
-                            <TextBox x:Name="DescriptionBox" Text="{Binding Description}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="110" />
+                            <TextBox x:Name="DescriptionBox" IsEnabled="{Binding CanEditMetadata}" Text="{Binding Description}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="110" />
                         </StackPanel>
                     </ScrollViewer>
                 </Panel>

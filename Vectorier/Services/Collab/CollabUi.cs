@@ -19,7 +19,7 @@ public static class CollabUi
 
     static CollabUi()
     {
-        Session.Ended += (reason, editor) => Dispatcher.UIThread.Post(() => _ = OnEndedAsync(reason, editor));
+        Session.Ended += (reason, editor, confirmed) => Dispatcher.UIThread.Post(() => _ = OnEndedAsync(reason, editor, confirmed));
         Session.Notice += text =>
         {
             if (Session.Editor is { } editor)
@@ -61,7 +61,7 @@ public static class CollabUi
             await AppServices.Dialogs.ShowMessageAsync(Loc.T("Live Collaboration"), Loc.T("Leave Edit Object first, then start Live Collaboration."));
             return;
         }
-        if (editor.Document.FilePath == null || editor.Document.ExternalFile != null)
+        if (editor.IsGuestLevel || editor.Document.FilePath == null || editor.Document.ExternalFile != null)
         {
             await AppServices.Dialogs.ShowMessageAsync(Loc.T("Live Collaboration"), Loc.T("Save the level in its project first, then start Live Collaboration."));
             return;
@@ -141,12 +141,13 @@ public static class CollabUi
         bool host = Session.IsHost;
         bool ok = host
             ? await AppServices.Dialogs.ConfirmAsync(Loc.T("Stop Collaboration"),
-                Loc.T("Stopping the session disconnects everyone. The level stays open here."), Loc.T("Stop"), Loc.T("Cancel"), MessageKind.Warning)
+                Loc.T("Wait for everyone's edits, save the level, then disconnect everyone? The level will stay open here."), Loc.T("Stop"), Loc.T("Cancel"), MessageKind.Warning)
             : await AppServices.Dialogs.ConfirmAsync(Loc.T("Leave Collaboration"),
-                Loc.T("Leave the session? Your copy of the project and the level stay on this computer."), Loc.T("Leave"), Loc.T("Cancel"), MessageKind.Warning);
+                Loc.T("Leave after the host receives your edits? Use Save As... to keep a separate level copy."), Loc.T("Leave"), Loc.T("Cancel"), MessageKind.Warning);
         if (ok)
         {
-            await Session.EndAsync();
+            if (!await Session.EndAsync())
+                return;
             editor.StatusText = host ? Loc.T("Live Collaboration stopped.") : Loc.T("You left the session.");
         }
     }
@@ -158,26 +159,26 @@ public static class CollabUi
             return true;
         bool ok = Session.IsHost
             ? await AppServices.Dialogs.ConfirmAsync(Loc.T("Live Collaboration"),
-                Loc.T("You are hosting a Live Collaboration session. Leaving this level stops it and disconnects everyone."), Loc.T("Stop and Leave"), Loc.T("Cancel"), MessageKind.Warning)
+                Loc.T("Leaving will wait for everyone's edits, save the level and end Live Collaboration."), Loc.T("Stop and Leave"), Loc.T("Cancel"), MessageKind.Warning)
             : await AppServices.Dialogs.ConfirmAsync(Loc.T("Live Collaboration"),
                 Loc.T("Leaving this level also leaves the Live Collaboration session."), Loc.T("Leave"), Loc.T("Cancel"), MessageKind.Warning);
-        if (ok)
-            await Session.EndAsync();
-        return ok;
+        return ok && await Session.EndAsync();
     }
 
     /// <summary>Participant: the host closed the session, kicked us, or the connection was lost.</summary>
-    private static async Task OnEndedAsync(string reason, EditorViewModel? editor)
+    private static async Task OnEndedAsync(string reason, EditorViewModel? editor, bool confirmed)
     {
-        await AppServices.Dialogs.ShowMessageAsync(Loc.T("Session Closed"), reason, MessageKind.Warning);
+        if (!confirmed)
+        {
+            await AppServices.Dialogs.ShowMessageAsync(Loc.T("Session Closed"), reason + "\n" +
+                Loc.T("Your editor will stay open. Use Save As... to keep a copy of any unconfirmed changes."), MessageKind.Warning);
+            return;
+        }
+        await AppServices.Dialogs.ShowMessageAsync(Loc.T("Session Closed"), reason);
         if (editor == null || !ReferenceEquals(AppServices.Shell.CurrentScreen, editor))
             return;
-        if (editor.IsDirty)
-        {
-            // Unsaved shared changes: the usual Save / Don't Save / Cancel. Cancel keeps the level open (offline).
-            if (!await editor.CanCloseAsync())
-                return;
-        }
+        if (editor.IsDirty && !await editor.CanCloseAsync())
+            return;
         editor.CloseForCollabEnd();
         AppServices.Shell.Show(new ProjectManagerViewModel(editor.Project));
     }

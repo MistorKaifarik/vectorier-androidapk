@@ -40,7 +40,7 @@ public sealed partial class EditorViewModel
     /// <summary>Queues a rebuild for the next tick (several requests for the same platform are one rebuild).</summary>
     public void RequestSurfaceRebuild(PlatformElement platform)
     {
-        if (_restoring || _surfaceFlushing || platform.Surface == null)
+        if (_surfaceFlushing || platform.Surface == null)
             return;
         _surfacePending.Add(platform);
         if (_surfaceFlushPosted)
@@ -84,11 +84,9 @@ public sealed partial class EditorViewModel
         {
             _surfaceFlushing = false;
         }
+        // The platform owns the edit. Rebuilding its tiles must leave the redo stack alone.
         if (changed)
-        {
-            MarkChanged();
             RaiseStructureChanged();
-        }
     }
 
     private bool IsInDocument(SceneElement element) => element.Root is var root && Document.Roots.Contains(root);
@@ -326,10 +324,8 @@ public sealed partial class EditorViewModel
         }
     }
 
-    /// <summary>On save: the cache entries of the level (or object) become exactly its surfaced platforms.</summary>
-    private async Task SaveSurfacesAsync()
-    {
-        var list = Document.AllElements().OfType<PlatformElement>()
+    private List<StoredSurface> CaptureSurfaces() =>
+        Document.AllElements().OfType<PlatformElement>()
             .Where(p => p.Surface != null)
             .Select(p =>
             {
@@ -349,9 +345,19 @@ public sealed partial class EditorViewModel
                 };
             })
             .ToList();
+
+    private bool StoreSurfaces(string key, List<StoredSurface> list)
+    {
         var all = Context.EditorCache.Data.PlatformSurfaces;
-        if (list.Count > 0) all[SurfaceCacheKey] = list;
-        else if (!all.Remove(SurfaceCacheKey)) return;
-        await Context.EditorCache.SaveAsync();
+        if (list.Count == 0)
+            return all.Remove(key);
+        all[key] = list;
+        return true;
+    }
+
+    private async Task SaveSurfacesAsync()
+    {
+        if (StoreSurfaces(SurfaceCacheKey, CaptureSurfaces()))
+            await Context.EditorCache.SaveAsync();
     }
 }

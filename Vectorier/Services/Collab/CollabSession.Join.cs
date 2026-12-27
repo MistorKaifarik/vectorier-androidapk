@@ -197,6 +197,7 @@ public sealed partial class CollabSession
             _connection = connection;
             Role = CollabRole.Participant;
             Code = code.ToString();
+            editor.ProtectGuestLevel();
             AttachEditor(editor, root, accepted.LevelPath);
             LevelSync!.LoadSnapshot(snapshot);
             _files = new CollabFileSync(this, root, accepted.LevelPath, isHost: false, hostFiles);

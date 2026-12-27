@@ -147,25 +147,51 @@ public static class CollabProjectFiles
     {
         foreach (var file in files)
         {
-            using var stream = transfer == "join" || transfer.StartsWith("update", StringComparison.Ordinal)
-                ? await OpenDownloadCopyAsync(root, file, token)
-                : new FileStream(Full(root, file.Path), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            long size = stream.Length;
-            if (size == 0)
-            {
-                await connection.SendBulkAsync(new FileChunkMsg(transfer, file.Path, 0, 0, file.Hash), Array.Empty<byte>(), token);
-                continue;
-            }
-            var buffer = new byte[ChunkSize];
-            long offset = 0;
-            while (offset < size)
-            {
-                int read = await stream.ReadAsync(buffer.AsMemory(0, (int)Math.Min(ChunkSize, size - offset)), token);
-                if (read <= 0)
-                    break;
-                await connection.SendBulkAsync(new FileChunkMsg(transfer, file.Path, offset, size, file.Hash), buffer.AsSpan(0, read).ToArray(), token);
-                offset += read;
-            }
+            using var stream = await OpenDownloadCopyAsync(root, file, token);
+            await SendCopyAsync(connection, transfer, file, stream, token);
+        }
+    }
+
+    // Prepare the entire request before announcing it. A save midway through can't strand the host waiting for bytes.
+    internal static async Task SendRequestAsync(CollabConnection connection, string root, ChangeRequestMsg request, CancellationToken token)
+    {
+        var copies = new List<FileStream>();
+        try
+        {
+            foreach (var file in request.Changed)
+                copies.Add(await OpenDownloadCopyAsync(root, file, token));
+
+            token.ThrowIfCancellationRequested();
+            // The request must stay ahead of its chunks when level edits are queued.
+            await connection.SendBulkAsync(request, [], token);
+            for (int i = 0; i < copies.Count; i++)
+                await SendCopyAsync(connection, request.Id, request.Changed[i], copies[i], token);
+        }
+        finally
+        {
+            foreach (var copy in copies)
+                copy.Dispose();
+        }
+    }
+
+    private static async Task SendCopyAsync(CollabConnection connection, string transfer, ManifestEntry file, Stream stream, CancellationToken token)
+    {
+        if (file.Size == 0)
+        {
+            await connection.SendBulkAsync(new FileChunkMsg(transfer, file.Path, 0, 0, file.Hash), [], token);
+            return;
+        }
+
+        var buffer = new byte[(int)Math.Min(ChunkSize, file.Size)];
+        long offset = 0;
+        while (offset < file.Size)
+        {
+            int read = await stream.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, file.Size - offset)), token);
+            if (read == 0)
+                throw new EndOfStreamException(file.Path);
+            await connection.SendBulkAsync(new FileChunkMsg(transfer, file.Path, offset, file.Size, file.Hash),
+                read == buffer.Length ? buffer : buffer.AsSpan(0, read).ToArray(), token);
+            offset += read;
         }
     }
 
@@ -209,7 +235,8 @@ public static class CollabProjectFiles
             {
                 string target = Full(root, path);
                 Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                File.Copy(source, target, true);
+                // Staging lives inside the project. A rename keeps large installs off the copy path.
+                File.Move(source, target, true);
             }
         }
         catch
@@ -219,10 +246,6 @@ public static class CollabProjectFiles
             throw;
         }
         File.Delete(journalPath);
-        foreach (var source in staged.Values)
-        {
-            try { File.Delete(source); } catch { }
-        }
         PruneBackups(Path.Combine(collab, "backup"), keep: 5);
     }
 

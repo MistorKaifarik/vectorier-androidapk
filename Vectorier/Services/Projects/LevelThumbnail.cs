@@ -40,17 +40,6 @@ public sealed class LevelThumbnail
         return path == null ? null : await ImageLoader.LoadAsync(AppServices.FileSystem, path, decodeWidth);
     }
 
-    private async Task DeleteAllAsync()
-    {
-        foreach (var ext in Extensions)
-            await AppServices.FileSystem.DeleteFileAsync(VPath.Combine(Folder, _level + ext));
-    }
-
     /// <summary>Writes a rendered PNG (a capture, or an image picked and cropped by the user).</summary>
-    public async Task SavePngAsync(byte[] png)
-    {
-        await AppServices.FileSystem.CreateDirectoryAsync(Folder);
-        await DeleteAllAsync();
-        await AppServices.FileSystem.WriteAllBytesAsync(VPath.Combine(Folder, _level + ".png"), png);
-    }
+    public Task SavePngAsync(byte[] png) => ImageLoader.ReplacePngAsync(AppServices.FileSystem, Folder, _level, png);
 }

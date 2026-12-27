@@ -60,7 +60,7 @@
 
         <!-- Page -->
         <Panel Margin="10">
-            <ContentControl Content="{Binding SelectedPage}" />
+            <ContentControl Content="{Binding SelectedPage}" IsEnabled="{Binding SelectedPage.IsLoaded, FallbackValue=False}" />
             <ProgressBar IsIndeterminate="True" VerticalAlignment="Top" Height="3"
                          IsVisible="{Binding SelectedPage.IsLoading, FallbackValue=False}" />
         </Panel>

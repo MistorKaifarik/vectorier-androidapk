@@ -212,6 +212,7 @@ public sealed partial class EditorViewModel
         ObjectEdit = session;
         SetDocument(doc, null);
         // A fresh document is not dirty.
+        _savedVersion = _version;
         IsDirty = false;
         CenterTab = CenterTab.Object;
         _switchingTab = false;
@@ -268,6 +269,9 @@ public sealed partial class EditorViewModel
         {
             string path = VPath.Combine(Project.XmlRoot, session.File);
             var doc = await ObjectFileOps.ReadAsync(path);
+            if (ObjectEdit != session)
+                return false;
+            var savePoint = BeginSave();
             var old = ObjectFileOps.FindDefinition(doc, session.Name);
             var content = Document.Roots.Where(e => e is not BuildingMarkerElement).ToList();
             XElement definition;
@@ -303,7 +307,7 @@ public sealed partial class EditorViewModel
             await ObjectFileOps.WriteAsync(path, doc);
             Context.Objects.Invalidate(session.File);
             session.SavedFiles.Add(session.File);
-            MarkSaved();
+            MarkSaved(savePoint);
             await SaveSurfacesAsync();
             StatusText = Loc.F("Saved object {0} to {1}", session.Name, session.File);
             return true;
@@ -435,9 +439,10 @@ public sealed partial class EditorViewModel
 
     // ================= HISTORY SWAP ================= //
 
-    private sealed record SavedHistory(List<HistoryEntry> Undo, List<HistoryEntry> Redo, HistoryEntry? Baseline, int Version, int SavedVersion, bool Dirty);
+    private sealed record SavedHistory(List<HistoryEntry> Undo, List<HistoryEntry> Redo, HistoryEntry? Baseline, int Version, int SavedVersion, bool Dirty,
+        Dictionary<int, (bool Expanded, bool Hidden, bool Locked)> Flags);
 
-    private object SaveHistory() => new SavedHistory(_undo.ToList(), _redo.ToList(), _baseline, _version, _savedVersion, IsDirty);
+    private object SaveHistory() => new SavedHistory(_undo.ToList(), _redo.ToList(), _baseline, _version, _savedVersion, IsDirty, _hierarchyFlags);
 
     private void RestoreHistory(object saved)
     {
@@ -449,6 +454,7 @@ public sealed partial class EditorViewModel
         _redo.AddRange(h.Redo);
         _version = h.Version;
         _savedVersion = h.SavedVersion;
+        _hierarchyFlags = h.Flags;
         _baseline = CaptureEntry();
         IsDirty = h.Dirty;
         RaiseHistoryChanged();

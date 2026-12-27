@@ -110,35 +110,31 @@ public sealed partial class ObjectElement : SceneElement
     protected override void CopyTo(SceneElement target)
     {
         base.CopyTo(target);
-        var obj = (ObjectElement)target;
-        obj.Reference = Reference;
+        ((ObjectElement)target).Reference = Reference;
+    }
+
+    public override SceneElement Clone(bool keepIds)
+    {
+        var obj = (ObjectElement)base.Clone(keepIds);
         Dictionary<int, int>? platformIds = null;
         foreach (var child in Children)
         {
-            var childCopy = child.Clone(keepIds: false);
+            var childCopy = child.Clone(keepIds);
             obj.AddChild(childCopy);
-            if (child is PlatformElement)
+            if (!keepIds && child is PlatformElement)
                 (platformIds ??= new())[child.Id] = childCopy.Id;
         }
+        if (keepIds)
+            return obj;
+
         // Surface tiles follow their (re-numbered) Platform.
         foreach (var image in obj.Children.OfType<ImageElement>())
         {
             if (image.SurfaceOwner != 0)
                 image.SurfaceOwner = platformIds != null && platformIds.TryGetValue(image.SurfaceOwner, out var id) ? id : 0;
         }
+        return obj;
     }
 
-    /// <summary>Deep clone that keeps every id (used by undo snapshots).</summary>
-    public static SceneElement CloneKeepingIds(SceneElement source)
-    {
-        var copy = source.Clone(keepIds: true);
-        if (source is ObjectElement srcObj && copy is ObjectElement dstObj)
-        {
-            // Children were cloned with new ids; redo them keeping ids.
-            dstObj.Children.Clear();
-            foreach (var child in srcObj.Children)
-                dstObj.AddChild(CloneKeepingIds(child));
-        }
-        return copy;
-    }
+    public static SceneElement CloneKeepingIds(SceneElement source) => source.Clone(keepIds: true);
 }

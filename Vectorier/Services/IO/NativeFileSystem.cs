@@ -87,6 +87,7 @@ public sealed class NativeFileSystem : IFileSystem
             return Task.FromResult<IReadOnlyList<string>>(Array.Empty<string>());
 
         var files = Directory.EnumerateFiles(full, "*", recursive ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly)
+            .Where(file => !IsSaveTemp(file))
             .Select(Relative)
             .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
             .ToList();
@@ -106,25 +107,121 @@ public sealed class NativeFileSystem : IFileSystem
         return Task.FromResult<IReadOnlyList<string>>(dirs);
     }
 
-    public Task<byte[]> ReadAllBytesAsync(string path) => File.ReadAllBytesAsync(Full(path));
+    private FileStream OpenReader(string path) =>
+        new(Full(path), FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, 4096, useAsync: true);
 
-    public Task<string> ReadAllTextAsync(string path) => File.ReadAllTextAsync(Full(path));
-
-    public async Task WriteAllBytesAsync(string path, byte[] data)
+    public async Task<byte[]> ReadAllBytesAsync(string path)
     {
-        string full = Full(path);
-        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
-        await File.WriteAllBytesAsync(full, data);
+        await using var stream = OpenReader(path);
+        byte[] data = new byte[checked((int)stream.Length)];
+        await stream.ReadExactlyAsync(data).ConfigureAwait(false);
+        return data;
     }
 
-    public async Task WriteAllTextAsync(string path, string text)
+    public async Task<string> ReadAllTextAsync(string path)
     {
-        string full = Full(path);
-        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
-        await File.WriteAllTextAsync(full, text);
+        using var reader = new StreamReader(OpenReader(path));
+        return await reader.ReadToEndAsync().ConfigureAwait(false);
     }
 
-    public Task<Stream> OpenReadAsync(string path) => Task.FromResult<Stream>(File.OpenRead(Full(path)));
+    public Task WriteAllBytesAsync(string path, byte[] data) =>
+        WriteFileAsync(path, temp => File.WriteAllBytesAsync(temp, data));
+
+    public Task WriteAllTextAsync(string path, string text) =>
+        WriteFileAsync(path, temp => File.WriteAllTextAsync(temp, text));
+
+    internal Task WritePickedFileAsync(string localPath, byte[] data)
+    {
+        string full = Path.GetFullPath(localPath);
+        return QueueFileChangeAsync(full, () => ReplaceFileAsync(full, temp => File.WriteAllBytesAsync(temp, data)));
+    }
+
+    internal Task WriteStreamAsync(string path, Stream source) =>
+        WriteFileAsync(path, async temp =>
+        {
+            await using var target = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, true);
+            await source.CopyToAsync(target).ConfigureAwait(false);
+        });
+
+    private readonly Dictionary<string, Task> _writes = new(CaseSensitive ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase);
+
+    private Task WriteFileAsync(string path, Func<string, Task> write)
+    {
+        string full = Full(path);
+        return QueueFileChangeAsync(full, () => ReplaceFileAsync(full, write));
+    }
+
+    // Reserve both names at once so a rename can't race a save on either side.
+    private async Task QueueFileChangeAsync(string full, Func<Task> change, string? target = null)
+    {
+        if (target != null && _writes.Comparer.Equals(full, target))
+            target = null;
+
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task? previous, other = null;
+        lock (_writes)
+        {
+            _writes.TryGetValue(full, out previous);
+            _writes[full] = done.Task;
+            if (target != null)
+            {
+                _writes.TryGetValue(target, out other);
+                _writes[target] = done.Task;
+            }
+        }
+        try
+        {
+            if (previous != null)
+                await previous.ConfigureAwait(false);
+            if (other != null)
+                await other.ConfigureAwait(false);
+            await change().ConfigureAwait(false);
+        }
+        finally
+        {
+            lock (_writes)
+            {
+                if (_writes[full] == done.Task)
+                    _writes.Remove(full);
+                if (target != null && _writes[target] == done.Task)
+                    _writes.Remove(target);
+            }
+            done.SetResult();
+        }
+    }
+
+    internal static bool IsSaveTemp(string path)
+    {
+        string name = Path.GetFileName(path);
+        return name.Length == 47 && name.StartsWith(".vectorier-", StringComparison.Ordinal) && name.EndsWith(".tmp", StringComparison.Ordinal)
+            && Guid.TryParseExact(name.AsSpan(11, 32), "N", out _);
+    }
+
+    private static async Task ReplaceFileAsync(string full, Func<string, Task> write)
+    {
+        string directory = Path.GetDirectoryName(full)!;
+        Directory.CreateDirectory(directory);
+        // Keep the old file until the new one is complete.
+        string temp = Path.Combine(directory, $".vectorier-{Guid.NewGuid():N}.tmp");
+        try
+        {
+            await write(temp).ConfigureAwait(false);
+            // Windows can replace a file while a preview still has the old version open.
+            if (OperatingSystem.IsWindows() && File.Exists(full))
+                File.Replace(temp, full, null);
+            else
+                File.Move(temp, full, overwrite: true);
+        }
+        catch
+        {
+            try { File.Delete(temp); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            throw;
+        }
+    }
+
+    public Task<Stream> OpenReadAsync(string path) => Task.FromResult<Stream>(OpenReader(path));
 
     public Task CreateDirectoryAsync(string path)
     {
@@ -135,9 +232,12 @@ public sealed class NativeFileSystem : IFileSystem
     public Task DeleteFileAsync(string path)
     {
         string full = Full(path);
-        if (File.Exists(full))
-            File.Delete(full);
-        return Task.CompletedTask;
+        return QueueFileChangeAsync(full, () =>
+        {
+            if (File.Exists(full))
+                File.Delete(full);
+            return Task.CompletedTask;
+        });
     }
 
     public Task DeleteDirectoryAsync(string path)
@@ -150,10 +250,14 @@ public sealed class NativeFileSystem : IFileSystem
 
     public Task MoveFileAsync(string from, string to, bool overwrite = false)
     {
+        string source = Full(from);
         string target = FullTarget(to);
-        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-        File.Move(Full(from), target, overwrite);
-        return Task.CompletedTask;
+        return QueueFileChangeAsync(source, () =>
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            File.Move(source, target, overwrite);
+            return Task.CompletedTask;
+        }, target);
     }
 
     public Task MoveDirectoryAsync(string from, string to)
@@ -166,7 +270,15 @@ public sealed class NativeFileSystem : IFileSystem
         {
             string temp = source + "_" + Guid.NewGuid().ToString("N")[..8];
             Directory.Move(source, temp);
-            Directory.Move(temp, target);
+            try
+            {
+                Directory.Move(temp, target);
+            }
+            catch
+            {
+                Directory.Move(temp, source);
+                throw;
+            }
         }
         else
         {
@@ -177,10 +289,14 @@ public sealed class NativeFileSystem : IFileSystem
 
     public Task CopyFileAsync(string from, string to, bool overwrite = true)
     {
+        string source = Full(from);
         string target = Full(to);
-        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-        File.Copy(Full(from), target, overwrite);
-        return Task.CompletedTask;
+        return QueueFileChangeAsync(source, () =>
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            File.Copy(source, target, overwrite);
+            return Task.CompletedTask;
+        }, target);
     }
 
     public Task CopyDirectoryAsync(string from, string to, IProgress<string>? progress = null)

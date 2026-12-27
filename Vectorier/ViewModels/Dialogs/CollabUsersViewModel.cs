@@ -10,7 +10,7 @@ using Vectorier.Services.Localization;
 
 namespace Vectorier.ViewModels.Dialogs;
 
-/// <summary>Host: who is in the session, with Kick buttons.</summary>
+/// <summary>Host: manage participants and their project file permissions.</summary>
 public sealed partial class CollabUsersViewModel : DialogViewModel
 {
     public CollabUsersViewModel()
@@ -20,7 +20,7 @@ public sealed partial class CollabUsersViewModel : DialogViewModel
         Rebuild();
     }
 
-    public override double PreferredWidth => 420;
+    public override double PreferredWidth => 560;
 
     public CollabSession Session => CollabSession.Current;
 
@@ -34,7 +34,7 @@ public sealed partial class CollabUsersViewModel : DialogViewModel
     {
         Rows.Clear();
         foreach (var user in Session.Users)
-            Rows.Add(new CollabUserRow(user, Session.DisplayName(user)));
+            Rows.Add(new CollabUserRow(user, Session.DisplayName(user), Session.PermissionsFor(user.Id)));
         IsAlone = Rows.Count(r => !r.User.IsHost) == 0;
     }
 
@@ -58,10 +58,11 @@ public sealed partial class CollabUsersViewModel : DialogViewModel
     private void CloseDialog() => Cancel();
 }
 
-public sealed class CollabUserRow(CollabUser user, string name)
+public sealed class CollabUserRow(CollabUser user, string name, CollabPermissions? permissions)
 {
     public CollabUser User { get; } = user;
     public string Name { get; } = name;
     public bool CanKick => !User.IsHost;
+    public CollabPermissions? Permissions { get; } = permissions;
     public Avalonia.Media.IBrush Brush { get; } = new Avalonia.Media.SolidColorBrush(Avalonia.Media.Color.FromUInt32(user.Color | 0xFF000000));
 }

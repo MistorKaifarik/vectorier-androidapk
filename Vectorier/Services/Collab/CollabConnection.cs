@@ -157,6 +157,7 @@ public sealed class CollabConnection : IAsyncDisposable
         var token = _cts.Token;
         try
         {
+            int sentSinceChunk = 0;
             while (!token.IsCancellationRequested)
             {
                 if (!await _ready.WaitAsync(PingEvery, token))
@@ -164,6 +165,14 @@ public sealed class CollabConnection : IAsyncDisposable
                     await _ssl.WriteAsync(CollabWire.Pack(new PingMsg(), []), token);
                     continue;
                 }
+                // Keep large uploads moving even when edits and cursor updates never let up.
+                if (sentSinceChunk >= 16 && _bulk.Reader.TryRead(out var chunk))
+                {
+                    await _ssl.WriteAsync(chunk, token);
+                    sentSinceChunk = 0;
+                    continue;
+                }
+                sentSinceChunk++;
                 if (_urgent.Reader.TryRead(out var urgent))
                 {
                     await _ssl.WriteAsync(urgent, token);
@@ -180,7 +189,10 @@ public sealed class CollabConnection : IAsyncDisposable
                 if (cursor != null)
                     await _ssl.WriteAsync(cursor, token);
                 else if (_bulk.Reader.TryRead(out var bulk))
+                {
                     await _ssl.WriteAsync(bulk, token);
+                    sentSinceChunk = 0;
+                }
             }
         }
         catch (Exception ex) when (ex is OperationCanceledException or IOException or ObjectDisposedException or SocketException)

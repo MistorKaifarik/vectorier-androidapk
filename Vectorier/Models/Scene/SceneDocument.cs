@@ -25,6 +25,9 @@ public sealed class SceneDocument
     /// <summary>File outside the Vectorier folder (opened through a picker).</summary>
     public IStorageFile? ExternalFile { get; set; }
 
+    // This stays with the level when the editor switches to an object and back.
+    internal bool IsGuestLevel { get; set; }
+
     public bool HasLocation => FilePath != null || ExternalFile != null;
 
     /// <summary>All elements, depth-first, in hierarchy order (inline content only).</summary>

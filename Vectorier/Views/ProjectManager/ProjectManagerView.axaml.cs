@@ -20,7 +20,7 @@ public partial class ProjectManagerView : UserControl
             return;
         if (TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() is TextBox)
             return;
-        if (vm.SelectedPage?.DeleteShortcut is { } command && command.CanExecute(null))
+        if (vm.SelectedPage is { IsLoaded: true, DeleteShortcut: { } command } && command.CanExecute(null))
         {
             command.Execute(null);
             e.Handled = true;

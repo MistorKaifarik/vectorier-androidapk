@@ -114,10 +114,19 @@ internal sealed class PaintTile(PaintCanvas canvas, PixelRect area) : IDisposabl
 
     internal sealed record UndoStep(PaintTile Tile, PixelRect Rect, byte[] Pixels)
     {
-        public void Restore()
+        public void Swap()
         {
+            // Keep the displaced pixels in the same patch for the return trip.
+            int stride = Rect.Width * 4;
+            Span<byte> row = stackalloc byte[stride];
             for (int y = 0; y < Rect.Height; y++)
-                Buffer.BlockCopy(Pixels, y * Rect.Width * 4, Tile._pixels, ((Rect.Y + y) * Tile.Width + Rect.X) * 4, Rect.Width * 4);
+            {
+                var saved = Pixels.AsSpan(y * stride, stride);
+                var current = Tile._pixels.AsSpan(((Rect.Y + y) * Tile.Width + Rect.X) * 4, stride);
+                current.CopyTo(row);
+                saved.CopyTo(current);
+                row.CopyTo(saved);
+            }
             Tile.MarkBitmapDirty(Rect);
         }
     }

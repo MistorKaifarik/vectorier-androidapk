@@ -61,13 +61,18 @@ public sealed partial class ProjectManagerViewModel : ViewModelBase, IScreen
     private Task? _sharedLoad;
 
     /// <summary>Loads List_Payed.xml, localization and shop once for all pages.</summary>
-    public Task EnsureSharedDataAsync() => _sharedLoad ??= LoadSharedAsync();
+    public Task EnsureSharedDataAsync()
+    {
+        if (_sharedLoad == null || _sharedLoad.IsFaulted || _sharedLoad.IsCanceled)
+            _sharedLoad = LoadSharedAsync();
+        return _sharedLoad;
+    }
 
     private async Task LoadSharedAsync()
     {
         await LocationList.LoadAsync();
-        await Localization.LoadAsync();
-        await Shop.LoadAsync();
+        await Localization.LoadAsync(forEditing: true);
+        await Shop.LoadAsync(forEditing: true);
     }
 
     partial void OnSelectedPageChanged(PmPageViewModel? oldValue, PmPageViewModel? newValue) => oldValue?.OnDeactivated();
@@ -76,7 +81,8 @@ public sealed partial class ProjectManagerViewModel : ViewModelBase, IScreen
     {
         if (value == null)
             return;
-        await value.EnsureLoadedAsync();
+        if (!await value.EnsureLoadedAsync() || value != SelectedPage)
+            return;
         if (value == Locations)
             await Locations.EnsureFreshAsync();
         if (value == Levels && _pendingLevelSelection != null)
@@ -86,20 +92,109 @@ public sealed partial class ProjectManagerViewModel : ViewModelBase, IScreen
         }
     }
 
-    public Task<bool> CanCloseAsync() => Task.FromResult(true);
+    [System.Flags]
+    private enum Changes { List = 1, Localization = 2, Shop = 4 }
+
+    private Changes _dirty;
+    private Task<bool>? _pendingSave;
+    private string _savingFile = string.Empty;
+
+    internal void SaveTracksSoon() => _ = QueueSave(Changes.List | Changes.Localization, delay: true);
+    internal void SaveListSoon() => _ = QueueSave(Changes.List, delay: true);
+    internal Task SaveShopAsync() => QueueSave(Changes.Shop | Changes.Localization);
+    internal Task SaveLocalizationAsync() => QueueSave(Changes.Localization);
+    internal Task SaveLevelsAsync() => QueueSave(Changes.List | Changes.Localization);
+
+    private Task<bool> QueueSave(Changes changes, bool delay = false)
+    {
+        _dirty |= changes;
+        if (_pendingSave == null || _pendingSave.IsCompleted)
+            _pendingSave = SaveChangesAsync(delay);
+        return _pendingSave;
+    }
+
+    private async Task<bool> SaveChangesAsync(bool delay)
+    {
+        if (delay)
+            await Task.Delay(300);
+        else
+            await Task.Yield();
+
+        // A field may change again while its file is being written.
+        while (_dirty != 0)
+        {
+            Changes changes = _dirty;
+            _dirty = 0;
+            try
+            {
+                if ((changes & Changes.List) != 0)
+                {
+                    _savingFile = "List_Payed.xml";
+                    await LocationList.SaveAsync();
+                    changes &= ~Changes.List;
+                }
+                if ((changes & Changes.Shop) != 0)
+                {
+                    _savingFile = "Shop_payed.xml";
+                    await Shop.SaveAsync();
+                    changes &= ~Changes.Shop;
+                }
+                if ((changes & Changes.Localization) != 0)
+                {
+                    _savingFile = "localization_all.xml";
+                    await Localization.SaveAsync();
+                }
+            }
+            catch (System.Exception ex)
+            {
+                _dirty |= changes;
+                await AppServices.Dialogs.ShowMessageAsync(Loc.T("Save"), ex.Message, MessageKind.Error);
+                return false;
+            }
+        }
+        return true;
+    }
+
+    public async Task<bool> CanCloseAsync()
+    {
+        while (_pendingSave is { } save)
+        {
+            bool saved = await save;
+            if (save != _pendingSave)
+                continue;
+            if (saved)
+                return true;
+
+            var choice = await AppServices.Dialogs.AskSaveChangesAsync(_savingFile);
+            if (choice != SaveChoice.Save)
+                return choice == SaveChoice.DontSave;
+            _ = QueueSave(_dirty);
+        }
+        return true;
+    }
 
     public void OnClosed() => AppServices.Platform.StopSound();
 
     [RelayCommand]
-    private void BackToProjects() => AppServices.Shell.Show(new ProjectSelectionViewModel());
+    private async Task BackToProjects()
+    {
+        if (await CanCloseAsync() && AppServices.Shell.CurrentScreen == this)
+            AppServices.Shell.Show(new ProjectSelectionViewModel());
+    }
 
     /// <summary>Closes the Project Manager and opens the level in the editor.</summary>
-    public void OpenLevel(LevelData level)
+    public async void OpenLevel(LevelData level)
     {
+        if (!await CanCloseAsync() || AppServices.Shell.CurrentScreen != this)
+            return;
         string path = Services.IO.VPath.Combine(Project.LevelsFolder, level.Name + ".xml");
         AppServices.Shell.Show(new EditorViewModel(Project, level.Name, path));
     }
 
     [RelayCommand]
-    private void OpenEmptyEditor() => AppServices.Shell.Show(new EditorViewModel(Project, null, null));
+    private async Task OpenEmptyEditor()
+    {
+        if (await CanCloseAsync() && AppServices.Shell.CurrentScreen == this)
+            AppServices.Shell.Show(new EditorViewModel(Project, null, null));
+    }
 }

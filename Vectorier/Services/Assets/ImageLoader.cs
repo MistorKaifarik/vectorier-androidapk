@@ -26,6 +26,14 @@ public static class ImageLoader
         }
     }
 
+    public static async Task ReplacePngAsync(IFileSystem fs, string folder, string name, byte[] png)
+    {
+        await fs.CreateDirectoryAsync(folder);
+        await fs.WriteAllBytesAsync(VPath.Combine(folder, name + ".png"), png);
+        await fs.DeleteFileAsync(VPath.Combine(folder, name + ".jpg"));
+        await fs.DeleteFileAsync(VPath.Combine(folder, name + ".jpeg"));
+    }
+
     public static async Task<Bitmap?> LoadAsync(IStorageFile file, int? decodeWidth = null)
     {
         try

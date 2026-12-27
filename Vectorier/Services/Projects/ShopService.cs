@@ -31,12 +31,13 @@ public sealed class ShopService
         _path = VPath.Combine(project.Path, "commons", "Shop_payed.xml");
     }
 
-    public async Task LoadAsync()
+    public async Task LoadAsync(bool forEditing = false)
     {
         if (await _fs.FileExistsAsync(_path))
         {
             try { _doc = XmlHelpers.ParseDocument(await _fs.ReadAllBytesAsync(_path)); }
-            catch { _doc = new XDocument(new XElement("Shop")); }
+            catch when (!forEditing) { return; }
+            catch (System.Exception ex) { throw new System.IO.InvalidDataException($"{_path}: {ex.Message}", ex); }
         }
         if (_doc.Root == null)
             _doc.Add(new XElement("Shop"));

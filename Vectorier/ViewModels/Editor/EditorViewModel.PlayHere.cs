@@ -4,7 +4,6 @@ using System.Threading.Tasks;
 using System.Xml.Linq;
 using Avalonia;
 using Vectorier.Services;
-using Vectorier.Services.IO;
 using Vectorier.Services.Localization;
 using Vectorier.Services.Xml;
 
@@ -23,16 +22,13 @@ public partial class EditorViewModel
             return;
         CommitPending();
         string levelName = Document.LevelName;
-        string target = VPath.Combine(Project.LevelsFolder, levelName + ".xml");
         byte[] run;
         try
         {
             // 1. Save, as Play does.
-            byte[] saved = ExportXml(out _);
-            await AppServices.FileSystem.CreateDirectoryAsync(Project.LevelsFolder);
-            await AppServices.FileSystem.WriteAllBytesAsync(target, saved);
-            if (string.Equals(Document.FilePath, target, StringComparison.Ordinal))
-                MarkSaved();
+            byte[]? saved = await SaveForPlayAsync(levelName);
+            if (saved == null)
+                return;
 
             // 2. The run's own version of the level (in memory only).
             XDocument xml;

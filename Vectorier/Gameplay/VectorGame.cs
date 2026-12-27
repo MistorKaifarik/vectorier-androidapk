@@ -67,8 +67,8 @@ public class VectorGame
     /// <summary>H: hides every debug overlay on the screen (buttons, animation name, FPS).</summary>
     bool hideDebugUi = false;
 
-    readonly List<Button> Buttons = new();
-    readonly Dictionary<KeyboardKey, Button> ButtonKeys = new();
+    List<Button> Buttons = new();
+    Dictionary<KeyboardKey, Button> ButtonKeys = new();
 
     /// <summary>
     /// The game in the editor's Game View: no window of its own (the view is its window, see
@@ -190,7 +190,7 @@ public class VectorGame
                 }
 
                 // Debug toggles and actions: same as clicking their button.
-                foreach (var (key, button) in ButtonKeys.ToList()) // a button may rebuild the panel (Full Screen)
+                foreach (var (key, button) in ButtonKeys)
                 {
                     if (key is KeyboardKey.F or KeyboardKey.S or KeyboardKey.Escape or KeyboardKey.R)
                         continue; // handled above / below as before
@@ -326,8 +326,9 @@ public class VectorGame
 
     void SetButtons()
     {
-        Buttons.Clear();
-        ButtonKeys.Clear();
+        // Full Screen can rebuild the panel during a click. Let that frame finish with the old buttons.
+        Buttons = new();
+        ButtonKeys = new();
 
         // The buttons are listed first, then placed: the panel is in the Game View's units, which with Windows
         // display scaling above 100% (or a small editor window) can be too short for it at full size. It then
@@ -859,7 +860,7 @@ public class VectorGame
 
     void UpdateButtons()
     {
-        foreach (var button in Buttons.ToList()) // Full Screen rebuilds the panel while it is clicked
+        foreach (var button in Buttons)
             button.Update();
     }
 

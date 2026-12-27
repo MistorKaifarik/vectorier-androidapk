@@ -57,6 +57,13 @@ public partial class SceneView
         if (_editor == null || Renderer == null || _memento == null)
             return;
         _memento.Restore();
+        _repeatOffsets.Clear();
+        bool alt = (mods & KeyModifiers.Alt) != 0;
+        if (alt && TryRepeat(pos))
+        {
+            InvalidateVisual();
+            return;
+        }
         bool ctrl = (mods & KeyModifiers.Control) != 0;
         bool shift = (mods & KeyModifiers.Shift) != 0;
 
@@ -64,7 +71,6 @@ public partial class SceneView
         {
             case InteractionMode.Move:
             case InteractionMode.ModalMove:
-            case InteractionMode.Stamp:
                 {
                     Vector delta = new(pos.X - _pressScreen.X, pos.Y - _pressScreen.Y);
                     if (_mode == InteractionMode.ModalMove && _axis == 'X') delta = new Vector(delta.X, 0);
@@ -125,7 +131,7 @@ public partial class SceneView
                 }
 
             case InteractionMode.RectTransform:
-                ApplyRect(pos, ctrl, shift);
+                ApplyRect(pos, ctrl, shift, alt);
                 break;
 
             case InteractionMode.TrapezoidBase:
@@ -265,7 +271,7 @@ public partial class SceneView
         }
     }
 
-    private void ApplyRect(Point pos, bool ctrl, bool shift)
+    private void ApplyRect(Point pos, bool ctrl, bool shift, bool centered)
     {
         if ((_rectHandle & RectHandle.Move) != 0)
         {
@@ -286,11 +292,11 @@ public partial class SceneView
             return;
         }
 
-        // Resize: the opposite edge / corner stays fixed.
+        // Resizing from the center moves the opposite edge just as far.
         var r = _rectStart;
         pos = _rectToScreen.Invert().Transform(pos);
         var press = _rectToScreen.Invert().Transform(_pressScreen);
-        var drag = pos - press;
+        var drag = (pos - press) * (centered ? 2 : 1);
         double left = r.Left, right = r.Right, top = r.Top, bottom = r.Bottom;
         if ((_rectHandle & RectHandle.Left) != 0) left = Math.Min(left + drag.X, right - 1);
         if ((_rectHandle & RectHandle.Right) != 0) right = Math.Max(right + drag.X, left + 1);
@@ -306,7 +312,7 @@ public partial class SceneView
         if (shift && horizontal && vertical)
             sx = sy = Math.Max(sx, sy);
 
-        var anchor = new Point(
+        var anchor = centered ? r.Center : new Point(
             (_rectHandle & RectHandle.Left) != 0 ? r.Right : r.Left,
             (_rectHandle & RectHandle.Top) != 0 ? r.Bottom : r.Top);
 

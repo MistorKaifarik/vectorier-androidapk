@@ -20,6 +20,15 @@ public static class StorageImport
 
     public static async Task CopyFileAsync(IFileSystem fs, IStorageFile file, string targetPath)
     {
+        if (fs is NativeFileSystem native)
+        {
+            if (file.TryGetLocalPath() is { } local && string.Equals(Path.GetFullPath(local), fs.GetNativePath(targetPath),
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                return;
+            await using var source = await file.OpenReadAsync();
+            await native.WriteStreamAsync(targetPath, source);
+            return;
+        }
         await fs.WriteAllBytesAsync(targetPath, await ReadAllBytesAsync(file));
     }
 

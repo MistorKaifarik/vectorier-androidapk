@@ -256,7 +256,7 @@ public abstract partial class SceneElement : ObservableObject
     // ---- Cloning (undo/redo, copy/paste, duplicate) ----
 
     /// <summary>Deep copy. When <paramref name="keepIds"/> is false the copy (and its children) receive new ids.</summary>
-    public SceneElement Clone(bool keepIds)
+    public virtual SceneElement Clone(bool keepIds)
     {
         var copy = CreateEmpty();
         CopyTo(copy);
@@ -264,6 +264,8 @@ public abstract partial class SceneElement : ObservableObject
         {
             copy.Id = Id;
             copy.SyncId = SyncId;
+            copy.IsHidden = IsHidden;
+            copy.IsLocked = IsLocked;
         }
         return copy;
     }

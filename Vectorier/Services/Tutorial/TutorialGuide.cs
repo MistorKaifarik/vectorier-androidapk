@@ -44,7 +44,8 @@ public static partial class TutorialGuide
             return;
         // Let Project Selection appear first.
         await Task.Delay(400);
-        await WelcomeAsync();
+        if (!IsActive && Selection != null && DialogService.OpenDialogs.Count == 0)
+            await WelcomeAsync();
     }
 
     /// <summary>Help › Tutorial: the welcome window, then back to Project Selection to start from the beginning.</summary>
@@ -69,7 +70,7 @@ public static partial class TutorialGuide
     {
         var dialog = new TutorialWelcomeViewModel();
         var result = await AppServices.Dialogs.ShowAsync(dialog);
-        if (result is true)
+        if (result is true && Selection != null)
             Start();
         else
             AppServices.Platform?.Settings.Set(DoneSettingKey, "1");
@@ -105,6 +106,16 @@ public static partial class TutorialGuide
         UnclampPlatform();
         Detach();
         AppServices.Platform?.Settings.Set(DoneSettingKey, "1");
+        _targets.Clear();
+        _steps.Clear();
+        _before.Clear();
+        _spawn = null;
+        _background = null;
+        _camera = null;
+        _platform = null;
+        _obstacle = null;
+        _trigger = null;
+        _projectName = null;
         _ = completed;
     }
 
@@ -113,6 +124,12 @@ public static partial class TutorialGuide
     private static void Advance()
     {
         Current?.Leave?.Invoke();
+        GoTo(_index + 1);
+    }
+
+    private static void GoTo(int index)
+    {
+        _index = index - 1;
         while (true)
         {
             _index++;
@@ -167,6 +184,14 @@ public static partial class TutorialGuide
         var step = Current;
         if (step == null)
             return;
+
+        // Browser dialogs share the editor's overlay. Keep prompts and confirmations clickable.
+        if (_exiting || DialogService.OpenDialogs.LastOrDefault() is { } dialog
+            && dialog is not (ViewModels.Editor.LevelSettingsViewModel or ViewModels.Editor.ThumbnailCaptureViewModel))
+        {
+            Detach();
+            return;
+        }
         try
         {
             step.Tick?.Invoke();
@@ -178,6 +203,11 @@ public static partial class TutorialGuide
             if (step.Done?.Invoke() == true)
             {
                 Advance();
+                return;
+            }
+            if (step.RetryFrom?.Invoke() is { } retry)
+            {
+                GoTo(_steps.IndexOf(retry));
                 return;
             }
         }
@@ -252,6 +282,7 @@ public static partial class TutorialGuide
         if (!ReferenceEquals(layer, _layer))
         {
             Detach();
+            _tickCount = 0;
             _layer = layer;
             layer.Children.Add(_overlay);
             _targets.Clear();
@@ -299,8 +330,20 @@ public static partial class TutorialGuide
 
     private static Control? Named(string name, bool dialog = false) => Find<Control>(c => c.Name == name, dialog);
 
-    private static Control? ItemOf(object? data, bool dialog = false) =>
-        data == null ? null : Find<ListBoxItem>(i => ReferenceEquals(i.DataContext, data), dialog);
+    private static Control? ItemOf(object? data)
+    {
+        if (data == null)
+            return null;
+        var list = Find<ListBox>(l => l.Items.Contains(data));
+        if (list == null)
+            return null;
+        var item = list.ContainerFromItem(data) as ListBoxItem;
+        if (item == null)
+            list.ScrollIntoView(data);
+        else
+            item.BringIntoView();
+        return item;
+    }
 
     private static Control? AncestorPanel(Control? control) =>
         control?.GetVisualAncestors().OfType<Border>().FirstOrDefault(b => b.Classes.Contains("panel")) ?? control;

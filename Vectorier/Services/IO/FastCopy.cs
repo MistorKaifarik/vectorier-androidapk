@@ -45,11 +45,15 @@ public static class FastCopy
     {
         source = Path.GetFullPath(source);
         target = Path.GetFullPath(target);
+        string relative = Path.GetRelativePath(source, target);
+        if (!Path.IsPathRooted(relative) && relative != ".." && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+            throw new IOException("A project cannot be copied into itself.");
         Directory.CreateDirectory(target);
 
         var dirs = new List<string>();
         var files = new List<string>();
-        Collect(source, string.Empty, dirs, files, exclude);
+        var ancestors = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        Collect(source, string.Empty, dirs, files, exclude, ancestors);
         foreach (string dir in dirs)
             Directory.CreateDirectory(Path.Combine(target, dir));
 
@@ -63,11 +67,18 @@ public static class FastCopy
         });
     }
 
-    private static void Collect(string root, string rel, List<string> dirs, List<string> files, Func<string, bool>? exclude)
+    private static void Collect(string root, string rel, List<string> dirs, List<string> files, Func<string, bool>? exclude, HashSet<string> ancestors)
     {
         string full = rel.Length == 0 ? root : Path.Combine(root, rel);
+        var info = new DirectoryInfo(full);
+        string resolved = (info.Attributes & FileAttributes.ReparsePoint) != 0
+            ? info.ResolveLinkTarget(true)?.FullName ?? full : full;
+        if (!ancestors.Add(resolved))
+            throw new IOException($"Circular folder link: {full}");
         foreach (string file in Directory.EnumerateFiles(full))
         {
+            if (NativeFileSystem.IsSaveTemp(file))
+                continue;
             string r = rel.Length == 0 ? Path.GetFileName(file) : Path.Combine(rel, Path.GetFileName(file));
             if (exclude?.Invoke(r.Replace('\\', '/')) != true)
                 files.Add(r);
@@ -78,8 +89,9 @@ public static class FastCopy
             if (exclude?.Invoke(r.Replace('\\', '/') + "/") == true)
                 continue;
             dirs.Add(r);
-            Collect(root, r, dirs, files, exclude);
+            Collect(root, r, dirs, files, exclude, ancestors);
         }
+        ancestors.Remove(resolved);
     }
 
     /// <summary>

@@ -17,6 +17,11 @@ using Vectorier.ViewModels.Editor;
 
 namespace Vectorier.Services.Collab;
 
+public sealed partial class CollabPermissions : ObservableObject
+{
+    [ObservableProperty] private bool _autoApproveFiles;
+}
+
 public enum CollabRole
 {
     None,
@@ -60,7 +65,7 @@ public sealed partial class CollabSession : ObservableObject
     public event Action? PresenceChanged;
 
     /// <summary>Participant: the session ended without asking (closed by the host, kicked, connection lost). Text for the prompt.</summary>
-    public event Action<string, EditorViewModel?>? Ended;
+    public event Action<string, EditorViewModel?, bool>? Ended;
 
     /// <summary>A line to show in the editor's status bar.</summary>
     public event Action<string>? Notice;
@@ -131,10 +136,11 @@ public sealed partial class CollabSession : ObservableObject
         if (Editor != null)
         {
             Editor.IsSelectionBlocked = null;
-            Editor.SceneChangedByCollab();
+            Editor.InvalidateScene();
         }
         Editor = null;
         _lastPresence = null;
+        _nextCheck = _nextRepair = 0;
         Presence.Clear();
         PresenceChanged?.Invoke();
     }
@@ -153,10 +159,20 @@ public sealed partial class CollabSession : ObservableObject
         return false;
     }
 
+    private long _nextCheck;
+    private long _nextRepair;
+
     private void SendPresence()
     {
         if (Editor == null || !IsActive)
             return;
+        if (IsHost && Users.Count > 1 && LevelSync != null && Environment.TickCount64 >= _nextCheck)
+        {
+            _nextCheck = Environment.TickCount64 + 5000;
+            LevelSync.Flush();
+            BroadcastActive(new OpsMsg([], 0, 0, 0) { CheckSequence = _sequence, Checksum = LevelSync.Checksum() }, except: -1);
+        }
+
         var center = Editor.ScenePointer ?? Editor.SceneViewCenter;
         var presence = new PresenceMsg(MyId, Math.Round(center.X, 1), Math.Round(center.Y, 1),
             Editor.Selection.Select(e => e.SyncId).Where(id => id != 0).ToList(), Editor.DynamicEditorRoots());
@@ -193,13 +209,19 @@ public sealed partial class CollabSession : ObservableObject
     {
         public required int Id;
         public required CollabConnection Connection;
+        public readonly CollabPermissions Permissions = new();
         public string Name = "?";
         public uint Color;
         public Dictionary<string, ManifestEntry>? JoinFiles;
         public long LastBatch;
+        public TaskCompletionSource<bool>? FinishReply;
         public PeerState State = PeerState.Hello;
         public CancellationTokenSource Transfers = new();
     }
+
+    // Rejoining gives the participant a new connection and fresh permissions.
+    internal CollabPermissions? PermissionsFor(int id) =>
+        IsHost && _peers.TryGetValue(id, out var peer) && peer.State == PeerState.Active ? peer.Permissions : null;
 
     private enum PeerState
     {
@@ -231,7 +253,7 @@ public sealed partial class CollabSession : ObservableObject
             return;
         string root = AppServices.FileSystem.GetNativePath(editor.Project.Path) ?? throw new InvalidOperationException(Loc.T("Live Collaboration needs the project in a folder on this computer."));
         string? levelFull = editor.Document.FilePath is { } fp ? AppServices.FileSystem.GetNativePath(fp) : null;
-        if (levelFull == null)
+        if (levelFull == null || editor.IsGuestLevel)
             throw new InvalidOperationException(Loc.T("Save the level in its project first, then start Live Collaboration."));
         string levelPath = CollabProjectFiles.Relative(root, levelFull);
         if (!CollabProjectFiles.IsSafe(root, levelPath))
@@ -260,6 +282,7 @@ public sealed partial class CollabSession : ObservableObject
         _listener = listener;
         _hostCts = new CancellationTokenSource();
         _sequence = 0;
+        _resyncing = false;
         _peers.Clear();
         _nextPeerId = 1;
 
@@ -269,8 +292,7 @@ public sealed partial class CollabSession : ObservableObject
         Code = new CollabCode(address, port, CollabCertificate.Fingerprint(_certificate), _secret).ToString();
         Role = CollabRole.Host;
         AttachEditor(editor, root, levelPath);
-        LevelSync!.AssignIds();
-        LevelSync.Flush();
+        LevelSync!.Flush();
         _files = new CollabFileSync(this, root, levelPath, isHost: true);
 
         _ = AcceptLoopAsync(listener, _hostCts.Token);
@@ -369,6 +391,10 @@ public sealed partial class CollabSession : ObservableObject
                 case (PeerState.Active, ResyncMsg):
                     SendSnapshot(peer);
                     break;
+                case (PeerState.Active, FinishReplyMsg reply):
+                    if (reply.Id == _finishId && reply.Sequence == _finishSequence)
+                        peer.FinishReply?.TrySetResult(reply.Ready && reply.Batch == peer.LastBatch);
+                    break;
                 case (PeerState.Active, OpsMsg ops):
                     LevelSync?.Flush();
                     LevelSync?.ApplyRemote(ops.Ops);
@@ -428,9 +454,9 @@ public sealed partial class CollabSession : ObservableObject
             _ = peer.Connection.CloseWithAsync(new ClosedMsg("auth"));
             return;
         }
-        if (_peers.Count > 16)
+        if (_finishing || _peers.Count > 16)
         {
-            _ = peer.Connection.CloseWithAsync(new ClosedMsg("busy"));
+            _ = peer.Connection.CloseWithAsync(new ClosedMsg(_finishing ? "stopped" : "busy"));
             return;
         }
         peer.Name = SafeName(hello.UserName);
@@ -580,6 +606,11 @@ public sealed partial class CollabSession : ObservableObject
 
     private void ActivatePeer(Peer peer)
     {
+        if (_finishing)
+        {
+            _ = peer.Connection.CloseWithAsync(new ClosedMsg("stopped"));
+            return;
+        }
         peer.JoinFiles = null;
         SendSnapshot(peer);
         peer.State = PeerState.Active;
@@ -644,6 +675,7 @@ public sealed partial class CollabSession : ObservableObject
     {
         if (_peers.GetValueOrDefault(peer.Id) != peer || !_peers.Remove(peer.Id))
             return;
+        peer.FinishReply?.TrySetResult(false);
         peer.Transfers.Cancel();
         _files?.PeerGone(peer.Id);
         var user = UserById(peer.Id);
@@ -693,6 +725,7 @@ public sealed partial class CollabSession : ObservableObject
 
     private void ParticipantSend(List<LevelOp> ops)
     {
+        _verifiedSequence = null;
         if (_connection?.IsOpen != true)
             return;
         long batch = ++_nextBatch;
@@ -709,6 +742,12 @@ public sealed partial class CollabSession : ObservableObject
         {
             switch (message)
             {
+                case FinishMsg finish:
+                    _ = ConfirmFinishAsync(finish);
+                    break;
+                case ResumeMsg resume when resume.Id == _pausedFor:
+                    ResumeEditing();
+                    break;
                 case LevelMsg level when _resyncing:
                     LevelSync!.Flush();
                     _pending.RemoveAll(p => p.Batch <= level.ConfirmedBatch);
@@ -716,13 +755,28 @@ public sealed partial class CollabSession : ObservableObject
                     _sequence = level.Sequence;
                     _resyncing = false;
                     break;
+                case OpsMsg { CheckSequence: long sequence, Checksum: { } checksum }:
+                    // A final missing batch has no later edit to expose the gap.
+                    if (_resyncing || sequence < _sequence || LevelSync == null)
+                        break;
+                    if (sequence > _sequence)
+                    {
+                        RequestResync();
+                        break;
+                    }
+                    if (_pending.Count == 0 && !LevelSync.Editor.IsInGesture && Environment.TickCount64 >= _nextRepair)
+                    {
+                        LevelSync.Flush();
+                        if (_pending.Count == 0 && LevelSync.Checksum() != checksum)
+                            RequestResync();
+                    }
+                    break;
                 case OpsMsg ops:
                     if (_resyncing || ops.Sequence <= _sequence)
                         break;
                     if (ops.Sequence != _sequence + 1)
                     {
-                        _resyncing = true;
-                        _connection?.Send(new ResyncMsg());
+                        RequestResync();
                         break;
                     }
                     if (ops.Author == MyId)
@@ -768,15 +822,29 @@ public sealed partial class CollabSession : ObservableObject
         catch (Exception ex)
         {
             Notice?.Invoke(Loc.F("Live Collaboration: {0}", ex.Message));
-            if (message is OpsMsg or LevelMsg)
+            if (message is OpsMsg && !_resyncing)
+                RequestResync();
+            else if (message is LevelMsg)
                 EndFromHost("invalid");
         }
     }
 
+    private void RequestResync()
+    {
+        _resyncing = true;
+        _nextRepair = Environment.TickCount64 + 30000;
+        _connection?.Send(new ResyncMsg());
+    }
+
     internal void SendToHost(CollabMsg message) => _connection?.Send(message);
 
-    internal Task SendFilesToHostAsync(string transfer, IEnumerable<ManifestEntry> files, CancellationToken token) =>
-        _connection == null ? Task.CompletedTask : CollabProjectFiles.SendFilesAsync(_connection, _projectRoot, transfer, files, token);
+    internal Task SendRequestAsync(ChangeRequestMsg request, CancellationToken token)
+    {
+        var connection = _connection;
+        string root = _projectRoot;
+        return connection == null ? Task.CompletedTask :
+            Task.Run(() => CollabProjectFiles.SendRequestAsync(connection, root, request, token), token);
+    }
 
     private void EndFromHost(string reason)
     {
@@ -786,6 +854,8 @@ public sealed partial class CollabSession : ObservableObject
         _connection?.Close(null);
         _connection = null;
         var editor = Editor;
+        bool confirmed = reason == "stopped" && HasVerifiedFinish();
+        ResumeEditing();
         DetachEditor();
         Role = CollabRole.None;
         Code = null;
@@ -797,21 +867,29 @@ public sealed partial class CollabSession : ObservableObject
             "kicked" => Loc.T("The host removed you from the session."),
             "stopped" => Loc.T("The host ended the session."),
             _ => Loc.T("The connection to the host was lost."),
-        }, editor);
+        }, editor, confirmed);
     }
 
     // ================= ENDING ================= //
 
-    /// <summary>Host: stops the session (everyone is disconnected). Participant: leaves it. The level and project stay.</summary>
-    public async Task EndAsync()
+    public async Task<bool> EndAsync()
     {
-        if (!IsActive || _ending)
-            return;
-        _ending = true;
+        if (!IsActive)
+            return true;
+        if (_ending || _finishing || _pausedFor != 0 || Editor == null)
+            return false;
+
+        _finishing = true;
+        var editor = Editor;
+        bool host = IsHost;
         try
         {
-            LevelSync?.Flush();
-            if (IsHost)
+            bool ready = host ? await SaveBeforeStoppingAsync() : await FinishLocalEditsAsync(editor);
+            if (!ready || Editor != editor)
+                return false;
+
+            _ending = true;
+            if (host)
                 await StopHostingAsync();
             else if (_connection != null)
             {
@@ -823,10 +901,26 @@ public sealed partial class CollabSession : ObservableObject
             Code = null;
             Users.Clear();
             _pending.Clear();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Notice?.Invoke(Loc.F("Live Collaboration: {0}", ex.Message));
+            return false;
         }
         finally
         {
+            if (host && IsHost)
+                BroadcastActive(new ResumeMsg(_finishId), except: -1);
+            editor.CollabPaused = false;
+            _finishing = false;
             _ending = false;
+            if (Editor == editor)
+            {
+                editor.StatusText = Loc.T("Editing resumed.");
+                await AppServices.Dialogs.ShowMessageAsync(Loc.T("Live Collaboration"),
+                    Loc.T("The final sync or save did not finish. The session is still open. Check pending edits and transfers, then try again."), MessageKind.Warning);
+            }
         }
     }
 

@@ -66,8 +66,9 @@ public partial class SceneRenderer
         }
         hits.Sort((a, b) => PickAbove(a, b) ? -1 : PickAbove(b, a) ? 1 : 0);
         var result = new List<SceneElement>();
+        var seen = new HashSet<SceneElement>();
         foreach (var item in hits)
-            if (!result.Contains(item.Owner))
+            if (seen.Add(item.Owner))
                 result.Add(item.Owner);
         return result;
     }

@@ -76,6 +76,7 @@ public sealed partial class RootPickerViewModel : ViewModelBase, IScreen
 
             AppServices.SetFileSystem(fs);
             AppServices.Shell.Show(new ProjectSelectionViewModel());
+            Services.Tutorial.TutorialGuide.OfferOnFirstLaunch();
         }
         finally
         {

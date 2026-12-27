@@ -17,6 +17,11 @@ public partial class ProjectWindowViewModel
     {
         _tutorialFolders = folders;
         _tutorialItems = items;
+        if (folders != null || items != null)
+        {
+            FolderSearchText = string.Empty;
+            SearchText = string.Empty;
+        }
         ApplyFolderFilter();
         if (SelectedFolder != null && !Folders.Contains(SelectedFolder) && Folders.Count > 0)
             SelectedFolder = Folders[0];

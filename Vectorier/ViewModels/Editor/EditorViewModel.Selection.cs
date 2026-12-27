@@ -62,7 +62,7 @@ public sealed partial class EditorViewModel
 
         foreach (var element in list)
         {
-            bool selected = _selection.Contains(element);
+            bool selected = mode != SelectMode.Replace && _selection.Contains(element);
             switch (mode)
             {
                 case SelectMode.Replace:
@@ -122,18 +122,27 @@ public sealed partial class EditorViewModel
         ActiveElement = null;
     }
 
-    private void SelectByIds(IEnumerable<int> ids)
+    private void SelectByIds(IEnumerable<(int Id, long SyncId)> ids)
     {
-        var set = ids.ToHashSet();
-        if (set.Count == 0)
+        // The last selected element drives the Inspector, pivot and F2.
+        var order = ids.ToArray();
+        if (order.Length == 0)
             return;
-        foreach (var element in Document.AllElements())
+
+        var elements = Document.AllElements().ToDictionary(e => e.Id);
+        Dictionary<long, SceneElement>? shared = null;
+        foreach (var (id, syncId) in order)
         {
-            if (set.Contains(element.Id) && !_selection.Contains(element))
+            // Replaying a teammate's insert can give it a new local ID.
+            if (!elements.TryGetValue(id, out var element) && syncId != 0)
             {
-                _selection.Add(element);
-                element.IsSelected = true;
+                shared ??= elements.Values.Where(e => e.SyncId != 0).ToDictionary(e => e.SyncId);
+                shared.TryGetValue(syncId, out element);
             }
+            if (element == null || element.IsSelected || IsSelectionBlocked?.Invoke(element) == true)
+                continue;
+            _selection.Add(element);
+            element.IsSelected = true;
         }
         ActiveElement = _selection.LastOrDefault();
     }

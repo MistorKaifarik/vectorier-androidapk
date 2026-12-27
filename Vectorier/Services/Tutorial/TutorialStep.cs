@@ -43,6 +43,9 @@ public sealed class TutorialStep
     /// <summary>Show Next even though the step has a <see cref="Done"/> condition (it ends either way).</summary>
     public bool AllowNext;
 
+    // Esc can cancel placement or close a dialog before the step is done.
+    public Func<TutorialStep?>? RetryFrom;
+
     public string? NextText;
 
     /// <summary>The step's targets are in the open dialog (Level Settings...) rather than the main window.</summary>

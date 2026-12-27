@@ -36,7 +36,7 @@ public partial class ProjectSelectionView : UserControl
 
         ProjectListBox.DoubleTapped += async (_, e) =>
         {
-            if (Vm?.SelectedProject != null && (e.Source as Control)?.FindAncestorOfType<ListBoxItem>() != null)
+            if (!Services.Tutorial.TutorialGuide.IsActive && Vm?.SelectedProject != null && (e.Source as Control)?.FindAncestorOfType<ListBoxItem>() != null)
                 await Vm.OpenProjectAsync();
         };
 

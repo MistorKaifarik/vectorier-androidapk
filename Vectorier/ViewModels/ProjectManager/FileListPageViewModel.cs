@@ -94,8 +94,10 @@ public sealed partial class FileListPageViewModel : PmPageViewModel
 
     protected override async Task LoadAsync()
     {
-        _all.Clear();
         var files = await AppServices.FileSystem.GetFilesAsync(FolderPath, recursive: _includeLevels);
+        if (_playing != null)
+            StopPlayback();
+        _all.Clear();
         foreach (var file in files)
         {
             if (!VPath.HasExtension(file, _extensions))
@@ -159,16 +161,21 @@ public sealed partial class FileListPageViewModel : PmPageViewModel
                 await AppServices.Dialogs.ShowMessageAsync(Loc.T("Import"),
                     Loc.F("Only WAV files are supported. Not imported:\n{0}", string.Join("\n", refused.Take(10)) + (refused.Count > 10 ? "\n…" : "")),
                     MessageKind.Warning);
-            if (_folder == "models")
-                ProjectContext.For(Project).Models.Invalidate();
-            if (_folder == "xmlroot")
-                ProjectContext.For(Project).Objects.Invalidate();
-            await LoadAsync();
         }
         catch (Exception ex)
         {
             await ShowErrorAsync(Loc.T("Import"), ex);
         }
+        await RefreshFilesAsync();
+    }
+
+    private Task RefreshFilesAsync()
+    {
+        if (_folder == "models")
+            ProjectContext.For(Project).Models.Invalidate();
+        if (_folder == "xmlroot")
+            ProjectContext.For(Project).Objects.Invalidate();
+        return ReloadAsync();
     }
 
     [RelayCommand]
@@ -186,9 +193,18 @@ public sealed partial class FileListPageViewModel : PmPageViewModel
         string skipped = deletable.Count < selected.Count ? $"\n({selected.Count - deletable.Count} protected file(s) will be kept.)" : "";
         if (!await AppServices.Dialogs.ConfirmAsync(Loc.T("Delete"), Loc.F("Delete {0} file(s)?{1}", deletable.Count, skipped), Loc.T("Delete"), Loc.T("Cancel"), MessageKind.Warning))
             return;
-        foreach (var item in deletable)
-            await AppServices.FileSystem.DeleteFileAsync(item.Path);
-        await LoadAsync();
+        if (_playing != null)
+            StopPlayback();
+        try
+        {
+            foreach (var item in deletable)
+                await AppServices.FileSystem.DeleteFileAsync(item.Path);
+        }
+        catch (Exception ex)
+        {
+            await ShowErrorAsync(Loc.T("Delete"), ex);
+        }
+        await RefreshFilesAsync();
     }
 
     private const string VolumeSetting = "SoundPreviewVolume";
@@ -207,6 +223,7 @@ public sealed partial class FileListPageViewModel : PmPageViewModel
     }
 
     private FileItemViewModel? _playing;
+    private int _playbackId;
 
     // Concurrent: the buttons stay enabled while a sound plays (another one replaces it, the same one stops it).
     [RelayCommand(AllowConcurrentExecutions = true)]
@@ -220,20 +237,32 @@ public sealed partial class FileListPageViewModel : PmPageViewModel
             return;
         item.IsPlaying = true;
         _playing = item;
-        await AppServices.Platform.PlaySoundAsync(AppServices.FileSystem, item.Path, Volume / 100.0);
-        // Ended (or stopped): back to the play icon, unless another sound has started since.
-        if (ReferenceEquals(_playing, item))
+        int id = _playbackId;
+        try
         {
-            item.IsPlaying = false;
-            _playing = null;
+            await AppServices.Platform.PlaySoundAsync(AppServices.FileSystem, item.Path, Volume / 100.0);
+        }
+        catch (Exception ex)
+        {
+            if (id == _playbackId)
+                await ShowErrorAsync(Title, ex);
+        }
+        finally
+        {
+            if (id == _playbackId)
+            {
+                item.IsPlaying = false;
+                _playing = null;
+            }
         }
     }
 
     private void StopPlayback()
     {
+        _playbackId++;
+        if (_playing != null)
+            _playing.IsPlaying = false;
         _playing = null;
-        foreach (var other in _all)
-            other.IsPlaying = false;
         AppServices.Platform.StopSound();
     }
 
