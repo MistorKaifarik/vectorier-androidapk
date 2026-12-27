@@ -26,6 +26,7 @@ public class TA_Kill : TriggerAction
         ModelHuman model = GetModel(_modelVar.ValueString);
         if (model != null)
         {
+            model.Death(GameEndType.GE_DEATH);
             model.StartPhysics();
         }
     }

@@ -44,7 +44,6 @@ public class TutorialAreaRunner : AreaRunner
         if (Key.IsEqual(keyVariables))
         {
             LevelMainController.current.TutorialUnLockGame();
-            current = null;
             _repeatCounter++;
             return true;
         }
@@ -55,7 +54,7 @@ public class TutorialAreaRunner : AreaRunner
     {
         if (ShowTutorial)
         {
-            if (LevelMainController.current.IsDeath || model.IsBot || !model.ControllerAnimations.IsActionInterval)
+            if (current != null || LevelMainController.current.IsDeath || model.IsBot || !model.ControllerAnimations.IsActionInterval)
             {
                 return;
             }
@@ -67,7 +66,7 @@ public class TutorialAreaRunner : AreaRunner
     public override void Deactivate(ModelHuman model)
     {
         base.Deactivate(model);
-        if (current == null || !ShowTutorial)
+        if (current != this || model.IsBot || !ShowTutorial)
         {
             return;
         }

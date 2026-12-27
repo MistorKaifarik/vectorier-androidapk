@@ -23,7 +23,34 @@ public static class GameplayUI
     static string? _message;
     static Color _messageColor;
     static int _messageHold;
-    static int _messageAge;
+    static float _messageAge;
+
+    private readonly record struct TrickLabel(string Name, string Score, float Age);
+    private static readonly List<TrickLabel> Tricks = new();
+
+    internal static void ShowTrick(string item, int score)
+    {
+        if (string.IsNullOrWhiteSpace(item))
+            return;
+        string key = "item_" + item.Replace("_HUNTER", "");
+        string name = Localization.TranslationOrKey(key);
+        Tricks.Add(new TrickLabel(name == key ? item : name, $"+{score}", 0));
+    }
+
+    private static void DrawTricks()
+    {
+        float scale = Raylib.GetScreenHeight() / ReferenceHeight;
+        float size = Math.Max(1, MathF.Round(75 * scale));
+        foreach (var trick in Tricks)
+        {
+            float remaining = 1f - trick.Age / 1.7f;
+            float rise = 150 * (1f - remaining * remaining);
+            float fade = Math.Min(1f, (1.7f - trick.Age) / 1.3f);
+            float bottom = Raylib.GetScreenHeight() / 2f - (270 + rise) * scale;
+            CenteredText(trick.Name, bottom - 2 * size, size, Color.White, fade * fade);
+            CenteredText(trick.Score, bottom - size, size, Color.White, fade * fade);
+        }
+    }
 
     /// <summary>
     /// A trigger's &lt;MessageOnScreen&gt;: the text (a localization key, or the text itself when it is not one)
@@ -39,11 +66,20 @@ public static class GameplayUI
     }
 
     /// <summary>One game update (the message's time stops while the game is paused).</summary>
-    public static void Tick()
+    public static void Tick(float seconds)
     {
+        for (int i = Tricks.Count - 1; i >= 0; i--)
+        {
+            var trick = Tricks[i];
+            float age = trick.Age + seconds;
+            if (age >= 1.7f)
+                Tricks.RemoveAt(i);
+            else
+                Tricks[i] = trick with { Age = age };
+        }
         if (_message == null)
             return;
-        _messageAge++;
+        _messageAge += seconds * 60f;
         if (_messageAge > FadeTicks * 2 + _messageHold)
             _message = null;
     }
@@ -51,6 +87,7 @@ public static class GameplayUI
     /// <summary>Restart: the tutorial hint goes; a message keeps fading out over the new run, as in Unity.</summary>
     public static void Reset()
     {
+        Tricks.Clear();
         _tutorialKey = null;
     }
 
@@ -184,6 +221,7 @@ public static class GameplayUI
 
     public static void Draw()
     {
+        DrawTricks();
         DrawTutorial();
         DrawMessage();
     }

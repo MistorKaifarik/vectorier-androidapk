@@ -61,7 +61,7 @@ public class AnimationVectorRunner : AnimationRunner
         _directionResult += _accelerationResult;
         LocalPosition = new Vector2(_directionResult.X, _directionResult.Y);
         base.Render();
-        if (LevelMainController.current.slowModeFrames * _life < _count)
+        if (_life < _count)
         {
             Stop(true);
             return true;

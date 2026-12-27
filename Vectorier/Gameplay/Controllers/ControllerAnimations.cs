@@ -468,7 +468,7 @@ public class ControllerAnimations
 
     private void SetBufferFrame()
     {
-        _pointFrame = (int)(Math.Max(Animation.MidFrames, 1) * LevelMainController.current.slowModeFrames);
+        _pointFrame = Math.Max(Animation.MidFrames, 1);
         _buffer.InitBuffer(_pointFrame + 1);
         List<Vector3?> activeFrame = _frames.GetActiveFrame(0);
         List<Vector3?> activeFrame2 = _frames.GetActiveFrame(1);

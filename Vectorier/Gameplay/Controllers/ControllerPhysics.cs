@@ -17,8 +17,7 @@ public class ControllerPhysics
 
     public bool IsPhysics { get; private set; }
 
-    // Outside a level (the editor's model previews) there is no slow mode.
-    public static float Gravity { get => field / (LevelMainController.current?.slowModeFrames ?? 1); } = 0.4000000059604645f;
+    public const float Gravity = 0.4f;
 
     public ControllerPhysics(ModelObject Object)
     {

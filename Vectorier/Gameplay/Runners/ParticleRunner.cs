@@ -73,7 +73,7 @@ public class ParticleRunner : AnimationRendering
         var vector2 = end + vector;
         vector2 = nodeStart - vector2;
         vector2 = vector2.Normalize();
-        vector2 = vector2.Multiply(10 / MathF.Sqrt(LevelMainController.current.slowModeFrames));
+        vector2 = vector2.Multiply(10f);
         vector2 += nodeStart;
 
         var vector3 = new Vector3(Random.Range(-5, 5), Random.Range(-5, 5), 0);

@@ -332,7 +332,7 @@ public class ModelHuman : Model
         }
         if (!IsDelayEnd)
         {
-            if (_timeOut < UserData.StartTime * 60 * LevelMainController.current.slowModeFrames)
+            if (_timeOut < UserData.StartTime * 60)
             {
                 _timeOut++;
                 return;

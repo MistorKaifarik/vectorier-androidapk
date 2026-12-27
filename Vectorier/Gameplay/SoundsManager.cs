@@ -48,6 +48,7 @@ public class SoundsManager
     {
         if (CurrentMusic.FrameCount > 0)
             Raylib.StopMusicStream(CurrentMusic);
+        _musicGain = _targetGain = 1f;
         CurrentMusic = default;
         CurrentMusicName = null;
     }
@@ -58,9 +59,33 @@ public class SoundsManager
         ApplyMusicVolume();
     }
 
+    private static float _musicGain = 1f;
+    private static float _targetGain = 1f;
+    private static float _startGain;
+    private static float _fadeTime;
+
+    internal static void DuckMusic(bool duck)
+    {
+        float target = duck ? 0.5f : 1f;
+        if (_targetGain == target)
+            return;
+        _startGain = _musicGain;
+        _targetGain = target;
+        _fadeTime = 0;
+    }
+
+    internal static void UpdateMusic(float seconds)
+    {
+        if (_musicGain == _targetGain)
+            return;
+        _fadeTime += seconds;
+        _musicGain = float.Lerp(_startGain, _targetGain, Math.Min(1f, _fadeTime / 0.5f));
+        ApplyMusicVolume();
+    }
+
     static void ApplyMusicVolume()
     {
         if (CurrentMusic.FrameCount > 0)
-            Raylib.SetMusicVolume(CurrentMusic, MusicMuted ? 0f : 1f);
+            Raylib.SetMusicVolume(CurrentMusic, MusicMuted ? 0f : _musicGain);
     }
 }

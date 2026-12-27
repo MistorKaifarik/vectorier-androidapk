@@ -52,7 +52,31 @@ public class LevelMainController
         }
     }
 
-    public float slowModeFrames { get; set; }
+    private const float HelpDuration = 0.25f;
+    private float _helpTime;
+    private float _helpStartSpeed;
+
+    public bool ManualSlowMode { get; private set; }
+    internal bool TutorialPaused => _tutorialPause;
+    internal float Speed => _tutorialPause ? 0f : TutorialAreaRunner.current != null
+        ? _helpStartSpeed * Math.Max(0f, 1f - _helpTime / HelpDuration)
+        : ManualSlowMode ? 0.1f : 1f;
+
+    public void ToggleSlowMode() => ManualSlowMode = !ManualSlowMode;
+
+    internal float AdvanceClock(float seconds)
+    {
+        if (_tutorialPause)
+            return 0f;
+        if (TutorialAreaRunner.current == null)
+            return seconds * Speed;
+
+        // Integrate the ramp so a low frame rate doesn't shorten the approach to the stop.
+        float start = Speed;
+        float elapsed = Math.Min(seconds, HelpDuration - _helpTime);
+        _helpTime = Math.Min(HelpDuration, _helpTime + elapsed);
+        return (start + Speed) * 0.5f * elapsed;
+    }
 
     public static bool IsHunterMode { get; private set; }
 
@@ -66,7 +90,6 @@ public class LevelMainController
     {
         IsHunterMode = hunterMode;
         current = new LevelMainController();
-        current.slowModeFrames = 1;
         current.InitLevel(level);
     }
 
@@ -120,12 +143,14 @@ public class LevelMainController
 
     public void HandleNewInput(KeyVariables key)
     {
-        UserModel.ControllerKeys.SetKeyVariable(key);
+        if (!_fadingOut && FadeAlpha == 0f)
+            UserModel?.ControllerKeys.SetKeyVariable(key);
     }
 
     public void TutorialAreaActivate(TutorialAreaRunner area)
     {
-        slowModeFrames = 10;
+        _helpTime = 0;
+        _helpStartSpeed = ManualSlowMode ? 0.1f : 1f;
         GameplayUI.ShowTutorial(area.Key, area.Description);
     }
 
@@ -137,114 +162,108 @@ public class LevelMainController
     public void TutorialUnLockGame()
     {
         _tutorialPause = false;
-        slowModeFrames = 1;
+        TutorialAreaRunner.Clear();
         GameplayUI.HideTutorial();
     }
 
     public void Win(ModelHuman modelHuman, float time)
     {
-        if (IsWin || IsDeath)
+        if (IsWin || IsDeath || modelHuman == null)
         {
             return;
         }
         modelHuman.IsGadget = false;
         IsWin = true;
         CanPauseOrReload = false;
-        Wait(time, Reload);
+        _reloadDelay = Math.Max(0f, time);
     }
 
     public void Murder(ModelHuman modelHuman)
     {
-        if (!IsWin && !IsDeath)
-        {
-            {
-                CanPauseOrReload = false;
-                modelHuman.IsGadget = false;
-                modelHuman.Death(GameEndType.GE_MURDER);
-                Console.WriteLine("Murder");
-                IsDeath = true;
-                Wait(1, Reload);
-            }
-        }
+        if (BeginLoss(modelHuman, 0.5f + DeathExtraDelay))
+            modelHuman.Death(GameEndType.GE_MURDER);
     }
 
     public void Death(ModelHuman modelHuman, float time)
     {
-        if (!IsWin && !IsDeath)
+        if (modelHuman is { IsBot: false } && BeginLoss(modelHuman, time + DeathExtraDelay))
         {
-            if (!modelHuman.IsBot)
-            {
-                CanPauseOrReload = false;
-                modelHuman.IsGadget = false;
-                modelHuman.Death(GameEndType.GE_DEATH);
-                modelHuman.StartPhysics();
-                Console.WriteLine("Death");
-                IsDeath = true;
-                Wait(1, Reload);
-            }
+            modelHuman.Death(GameEndType.GE_DEATH);
+            modelHuman.StartPhysics();
         }
     }
 
     public void Loss(ModelHuman modelHuman, float time)
     {
-        if (!IsWin && !IsDeath)
+        if (BeginLoss(modelHuman, time))
         {
-            {
-                LocationCamera.Current.Stop();
-                CanPauseOrReload = false;
-                modelHuman.IsGadget = false;
-                modelHuman.Death(GameEndType.GE_LOSS);
-                Console.WriteLine("Loss");
-                IsDeath = true;
-                Wait(1, Reload);
-            }
+            LocationCamera.Current.Stop();
+            modelHuman.Death(GameEndType.GE_LOSS);
         }
     }
 
-    public void Arrest(ModelHuman modelHuman)
-    {
-        if (!IsWin && !IsDeath)
-        {
-            CanPauseOrReload = false;
-            modelHuman.IsGadget = false;
-            Console.WriteLine("Arrest");
-            IsDeath = true;
+    public void Arrest(ModelHuman modelHuman) => BeginLoss(modelHuman, 1f + DeathExtraDelay);
 
-            Wait(1, Reload);
-        }
-    }
-
-    /// <summary>Seconds left before the automatic restart after a Win / Loss / Death / Arrest (negative: none).</summary>
+    private const float DeathExtraDelay = 0.7f;
+    private const float FadeDuration = 0.3f;
+    private const float BlackHold = 0.1f;
     private float _reloadDelay = -1f;
+    private bool _fadingOut;
+    private float _fadeTime;
 
-    /// <summary>
-    /// Starts the countdown before the automatic restart. It is counted down by <see cref="TickReloadDelay"/> from the
-    /// main loop, which skips it while the game is paused (Esc), so pausing freezes the countdown and unpausing resumes
-    /// it. It also runs on the main thread, like everything else that touches the level.
-    /// </summary>
-    void Wait(float seconds, Action onEnd)
+    internal readonly GameplayClock Clock = new();
+    internal float FadeAlpha { get; private set; }
+
+    private bool BeginLoss(ModelHuman model, float delay)
     {
-        _reloadDelay = MathF.Max(0f, seconds);
-        _reloadAction = onEnd;
+        if (IsWin || IsDeath || model == null)
+            return false;
+        IsDeath = true;
+        CanPauseOrReload = false;
+        model.IsGadget = false;
+        if (!model.IsBot)
+            SoundsManager.DuckMusic(true);
+        TutorialUnLockGame();
+        _reloadDelay = Math.Max(0f, delay);
+        return true;
     }
 
-    private Action _reloadAction;
-
-    /// <summary>Advances the restart countdown by <paramref name="seconds"/> (called only while the game runs).</summary>
-    public void TickReloadDelay(float seconds)
+    // Restart while the screen is black. A manual restart cancels both the timer and the fade.
+    internal void UpdateRestart(float seconds, bool paused)
     {
-        if (_reloadDelay < 0f)
+        if (_fadingOut)
         {
+            _fadeTime += seconds;
+            float remaining = Math.Max(0f, 1f - _fadeTime / FadeDuration);
+            FadeAlpha = 1f - remaining * remaining;
+            if (_fadeTime >= FadeDuration + BlackHold)
+            {
+                Reload();
+                FadeAlpha = 1f;
+                _fadeTime = 0;
+            }
             return;
         }
-        _reloadDelay -= seconds;
-        if (_reloadDelay <= 0f)
+        if (FadeAlpha > 0f)
         {
-            _reloadDelay = -1f;
-            var action = _reloadAction ?? Reload;
-            _reloadAction = null;
-            action();
+            _fadeTime += seconds;
+            float remaining = Math.Max(0f, 1f - _fadeTime / FadeDuration);
+            FadeAlpha = remaining * remaining;
         }
+        if (paused || _reloadDelay < 0f)
+            return;
+
+        _reloadDelay -= seconds;
+        if (_reloadDelay > 0f)
+            return;
+        _reloadDelay = -1f;
+        if (IsWin)
+        {
+            Reload();
+            return;
+        }
+        _fadeTime = 0;
+        _fadingOut = true;
     }
 
     public void ReloadButton()
@@ -275,7 +294,11 @@ public class LevelMainController
     protected void Reload()
     {
         Console.WriteLine("Reload");
-        _reloadDelay = -1f; // a manual restart (R) during the delay cancels the automatic one
+        _reloadDelay = -1f;
+        _fadingOut = false;
+        FadeAlpha = 0;
+        SoundsManager.DuckMusic(false);
+        Clock.Reset();
         GameplayUI.Reset();
         _Location.Reload();
         foreach (var model in _Location.Models)
@@ -290,7 +313,7 @@ public class LevelMainController
         _Camera.UpdatePosition();
         _pauseRender = false;
         IsWin = false;
-        slowModeFrames = 1;
+        ManualSlowMode = false;
         CanPauseOrReload = true;
         IsDeath = false;
         _frameCount = 0;

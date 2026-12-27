@@ -223,41 +223,34 @@ public class VectorGame
                 if (!hideDebugUi)
                     UpdateButtons();
 
-                // The game logic advances in fixed 1/60 s ticks. When a frame takes longer than that (a slow PC, a
-                // heavy scene), the missed ticks are caught up so the game keeps its real speed instead of slowing
-                // down with the frame rate. Paused: nothing runs, except one tick for Next Frame (F).
-                int ticks;
-                if (pause)
-                {
-                    tickAccumulator = 0;
-                    ticks = stepOneFrame ? 1 : 0;
-                }
-                else
-                {
-                    ticks = TicksThisFrame();
-                }
+                var level = LevelMainController.current;
+                float seconds = Raylib.GetFrameTime();
+                if (!float.IsFinite(seconds) || seconds <= 0 || seconds > TickSeconds * 8)
+                    seconds = TickSeconds;
 
-                for (int tick = 0; tick < ticks; tick++)
+                SoundsManager.UpdateMusic(seconds);
+                level.UpdateRestart(pause && stepOneFrame ? TickSeconds : seconds, pause && !stepOneFrame);
+                int ticks = pause ? (stepOneFrame && level.Speed > 0 ? 1 : 0)
+                    : level.Clock.Advance(level.AdvanceClock(seconds));
+                for (int tick = 0; tick < ticks && !level.TutorialPaused; tick++)
                 {
-                    LevelMainController.current.Render();
-
+                    level.Clock.BeforeTick(level);
+                    level.Render();
                     for (int i = 0; i < GlobalObjects.Updatables.Count; i++)
-                    {
                         GlobalObjects.Updatables[i].Update();
-                    }
-
-                    // The delay before the automatic restart (Win / Loss / Death) only runs with the game: Esc
-                    // freezes it, unpausing resumes it.
-                    LevelMainController.current.TickReloadDelay(TickSeconds);
-                    GameplayUI.Tick();
                 }
+                if (!pause || stepOneFrame)
+                    GameplayUI.Tick(pause ? TickSeconds : seconds);
                 stepOneFrame = false;
 
                 Raylib.BeginDrawing();
                 {
                     Raylib.ClearBackground(Color.White); // shows where the level draws nothing
 
-                    DrawWorldAntiAliased();
+                    if (!pause && level.Speed is > 0f and < 1f)
+                        level.Clock.Draw(DrawWorldAntiAliased);
+                    else
+                        DrawWorldAntiAliased();
 
                     ModelHuman player = LevelMainController.current.Location.GetUserModel();
                     string animation = "null";
@@ -268,6 +261,8 @@ public class VectorGame
 
                     // The game's own UI: trigger messages and tutorial hints.
                     GameplayUI.Draw();
+                    if (level.FadeAlpha > 0)
+                        Raylib.DrawRectangleV(Vector2.Zero, new Vector2(width, height), new Color(0, 0, 0, (int)(255 * level.FadeAlpha)));
 
                     if (ShowGrid)
                         DrawGrid();
@@ -357,7 +352,7 @@ public class VectorGame
         newSection = true;
         Add(KeyboardKey.Escape, "Esc", "Pause", () => pause = !pause, () => pause);
         Add(KeyboardKey.F, "F", "Next Frame", () => stepOneFrame = true, isEnabled: () => pause);
-        Add(KeyboardKey.S, "S", "Slow Mode", ToggleSlowMode, () => LevelMainController.current?.slowModeFrames == 10);
+        Add(KeyboardKey.S, "S", "Slow Mode", ToggleSlowMode, () => LevelMainController.current?.ManualSlowMode == true);
         Add(KeyboardKey.R, "R", "Restart", () => LevelMainController.current.ReloadButton());
         // No key: it reads every move again, which takes a moment (for modders editing moves.xml or .bin files).
         Add(null, "", "Reload Moves", () =>
@@ -490,7 +485,7 @@ public class VectorGame
 
     void ToggleSlowMode()
     {
-        LevelMainController.current.slowModeFrames = LevelMainController.current.slowModeFrames == 10 ? 1 : 10;
+        LevelMainController.current.ToggleSlowMode();
     }
 
     // ================= FIXED TIME STEP ================= //
@@ -498,34 +493,6 @@ public class VectorGame
     /// <summary>Length of one game logic tick: the game was made for 60 updates per second.</summary>
     public const float TickSeconds = 1f / 60f;
 
-    /// <summary>Most ticks run in one frame: below 15 FPS the game slows down rather than freezing to catch up.</summary>
-    const int MaxTicksPerFrame = 4;
-
-    float tickAccumulator;
-
-    /// <summary>
-    /// How many logic ticks this frame needs to keep the game at real speed. At a steady 60 FPS it is always 1
-    /// (frame times are rounded to the nearest tick, so the small jitter of a 60 Hz frame does not alternate 0
-    /// and 2); at 30 FPS it is 2. A single very long frame (loading, a dragged window) counts as one tick.
-    /// </summary>
-    int TicksThisFrame()
-    {
-        float frame = Raylib.GetFrameTime();
-        if (frame <= 0 || frame > TickSeconds * MaxTicksPerFrame * 2)
-        {
-            tickAccumulator = 0;
-            return 1;
-        }
-        tickAccumulator += frame;
-        int ticks = (int)MathF.Round(tickAccumulator / TickSeconds);
-        if (ticks > MaxTicksPerFrame)
-        {
-            tickAccumulator = 0;
-            return MaxTicksPerFrame;
-        }
-        tickAccumulator -= ticks * TickSeconds;
-        return ticks;
-    }
 
     // ================= CENTER LINE ================= //
 

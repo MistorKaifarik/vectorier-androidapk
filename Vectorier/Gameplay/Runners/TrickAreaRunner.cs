@@ -59,6 +59,7 @@ public class TrickAreaRunner : AreaRunner
         SoundsManager.PlaySounds(SoundType.trick_activate);
         model.CollectTrick(Current);
         Current.RunActivate();
+        GameplayUI.ShowTrick(string.IsNullOrEmpty(Current._itemName) ? Current.Name : Current._itemName, Current._score);
     }
 
     public override void Init()
