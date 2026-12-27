@@ -90,8 +90,8 @@ public sealed partial class AnimationsPageViewModel : PmPageViewModel
             return;
         try
         {
-            await StorageImport.CopyFileAsync(AppServices.FileSystem, files[0], MovesPath);
-            await LoadAsync();
+            if (await ImportFileAsync(files[0], MovesPath))
+                await LoadAsync();
         }
         catch (Exception ex)
         {
@@ -122,9 +122,9 @@ public sealed partial class AnimationsPageViewModel : PmPageViewModel
             foreach (var (file, _) in await TextureImport.CollectAsync(items))
             {
                 if (VPath.HasExtension(file.Name, ".bin", ".bytes"))
-                    await StorageImport.CopyFileAsync(AppServices.FileSystem, file, VPath.Combine(DataFolder, file.Name));
+                    await ImportFileAsync(file, VPath.Combine(DataFolder, file.Name), replace);
                 else if (string.Equals(file.Name, MovesFileName, StringComparison.OrdinalIgnoreCase))
-                    await StorageImport.CopyFileAsync(AppServices.FileSystem, file, MovesPath);
+                    await ImportFileAsync(file, MovesPath, replace);
             }
             await LoadAsync();
         }

@@ -87,7 +87,11 @@ public partial class DynamicEditorViewModel
                 sy += orbit.Y / 2;
             }
             if (c != null) next.Color = c.Finish;
-            if (s != null) { next.Width = s.FinalWidth; next.Height = s.FinalHeight; }
+            if (s != null)
+            {
+                if (s.FinalWidth >= 0) next.Width = s.FinalWidth;
+                if (s.FinalHeight >= 0) next.Height = s.FinalHeight;
+            }
 
             if (CustomEase)
             {
@@ -188,11 +192,8 @@ public partial class DynamicEditorViewModel
 
             if (anySize)
             {
-                var last = t.Sizes.LastOrDefault();
-                if (!anchored && last != null && Math.Abs(last.FinalWidth - b.Width) <= Eps && Math.Abs(last.FinalHeight - b.Height) <= Eps)
-                    last.Frames += df;
-                else
-                    t.Sizes.Add(new DynamicSize { Frames = df, FinalWidth = Round(b.Width), FinalHeight = Round(b.Height) });
+                // A repeated size holds the previous key instead of slowing down the resize.
+                t.Sizes.Add(new DynamicSize { Frames = df, FinalWidth = Round(b.Width), FinalHeight = Round(b.Height) });
             }
 
             if (anyRot)

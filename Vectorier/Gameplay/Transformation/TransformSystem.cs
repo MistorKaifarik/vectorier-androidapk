@@ -80,6 +80,8 @@ public class TransformSystem
     {
         Name = node.Attributes["Name"].Value;
         int rotationFrame = 0;
+        int colorFrame = 0;
+        int sizeFrame = 0;
         foreach (XmlNode transformNode in node.ChildNodes)
         {
             switch (transformNode.Name)
@@ -92,12 +94,20 @@ public class TransformSystem
                 case "Color":
                     var color = ColorTransform.Create(transformNode);
                     if (color != null)
+                    {
+                        color.StartFrame = colorFrame;
+                        colorFrame += color.Frames;
                         Storage.Add(color);
+                    }
                     break;
                 case "Size":
                     var size = SizeTransform.Create(transformNode);
                     if (size != null)
+                    {
+                        size.StartFrame = sizeFrame;
+                        sizeFrame += size.Frames;
                         Storage.Add(size);
+                    }
                     break;
                 case "Rotation":
                     var rotate = RotateTransform.Create(transformNode);

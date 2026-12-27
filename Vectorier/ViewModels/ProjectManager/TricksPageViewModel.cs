@@ -59,9 +59,10 @@ public sealed partial class TricksPageViewModel : ShopPageViewModel
         // The crop window always opens: the image is saved at exactly 117 × 117.
         byte[]? png = await ImageCrop.CropAsync(file, ImageTarget.TrackImage);
         if (png == null) return;
-        if (string.IsNullOrEmpty(item.Item.TrackImage)) item.Item.TrackImage = "TRACK_" + item.Name;
-        if (!await ReplaceImageAsync(TrickIcons, item.Item.TrackImage, png))
+        string name = string.IsNullOrEmpty(item.Item.TrackImage) ? "TRACK_" + item.Name : item.Item.TrackImage;
+        if (!await ReplaceImageAsync(TrickIcons, name, png))
             return;
+        item.Item.TrackImage = name;
         await LoadImagesAsync(item);
         await SaveAsync();
     }

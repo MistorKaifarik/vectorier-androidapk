@@ -83,7 +83,8 @@ public sealed partial class GearsPageViewModel : ShopPageViewModel
         {
             if (files.Count > 0)
             {
-                await StorageImport.CopyFileAsync(AppServices.FileSystem, files[0], ModelPath(unique));
+                if (!await ImportFileAsync(files[0], ModelPath(unique)))
+                    return;
                 ProjectContext.For(Project).Models.Invalidate(unique);
             }
             var item = new ShopItem { Name = unique, ShopImage = "SHOP_" + unique };
@@ -119,7 +120,8 @@ public sealed partial class GearsPageViewModel : ShopPageViewModel
             return;
         try
         {
-            await StorageImport.CopyFileAsync(AppServices.FileSystem, files[0], ModelPath(item.Name));
+            if (!await ImportFileAsync(files[0], ModelPath(item.Name)))
+                return;
             ProjectContext.For(Project).Models.Invalidate(item.Name);
             await LoadImagesAsync(item);
         }

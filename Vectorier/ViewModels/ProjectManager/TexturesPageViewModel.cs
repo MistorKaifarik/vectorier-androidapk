@@ -174,8 +174,13 @@ public sealed partial class TexturesPageViewModel : PmPageViewModel
         {
             var files = await TextureImport.CollectAsync(items);
             var replace = new ReplaceAsker(Loc.T("Import Textures"));
-            await Library.ImportAsync(files.Select(f => (f.File.Name, (Func<Task<byte[]>>)(() => StorageImport.ReadAllBytesAsync(f.File)))).ToList(),
-                name => replace.AskAsync(Loc.F("'{0}' already exists. Replace it?", name)));
+            // Keep identically named sprites and their atlases together when importing folders.
+            bool duplicates = files.DistinctBy(f => f.File.Name, StringComparer.OrdinalIgnoreCase).Count() != files.Count;
+            foreach (var group in files.GroupBy(f => duplicates ? f.Folder : string.Empty))
+            {
+                await Library.ImportAsync(group.Select(f => (f.File.Name, (Func<Task<byte[]>>)(() => StorageImport.ReadAllBytesAsync(f.File)))).ToList(),
+                    name => replace.AskAsync(Loc.F("'{0}' already exists. Replace it?", name)));
+            }
             await LoadAsync();
         }
         catch (Exception ex)

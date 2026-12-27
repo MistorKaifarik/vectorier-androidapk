@@ -115,13 +115,12 @@ public static class AtlasDecoder
             float w = sprite.ResultBox.Width;
             float h = sprite.ResultBox.Height;
 
-            if (!matrix.IsIdentity())
-            {
-                matrix.A /= realW;
-                matrix.B /= realW;
-                matrix.C /= realH;
-                matrix.D /= realH;
-            }
+            if (realW <= 0 || realH <= 0)
+                return;
+            matrix.A /= realW;
+            matrix.B /= realW;
+            matrix.C /= realH;
+            matrix.D /= realH;
 
             Vector2 normalizedPivot = pivot ?? Vector2.Zero;
 

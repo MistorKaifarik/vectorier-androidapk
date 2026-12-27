@@ -270,6 +270,8 @@ public sealed partial class LocationsPageViewModel : PmPageViewModel
             return;
         await RunAsync(Loc.T("Thumbnail"), async () =>
         {
+            if (!await ConfirmImageAsync(Ops.LocationsIconFolder, item.Name))
+                return;
             await Ops.SaveImageAsync(Ops.LocationsIconFolder, item.Name, png);
             await LoadThumbnailAsync(item, 160);
             await LoadThumbnailAsync(item, 665);

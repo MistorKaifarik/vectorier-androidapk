@@ -396,17 +396,20 @@ public sealed partial class LevelsPageViewModel : PmPageViewModel
             var location = await EnsureLocationAsync();
             if (location == null)
                 return;
+            var replace = new ReplaceAsker(Loc.T("Import Level"));
             LevelData? last = null;
+            string mode = Mode;
             foreach (var file in files)
             {
-                var level = Ops.CreateLevel(location, Mode);
-                await StorageImport.CopyFileAsync(AppServices.FileSystem, file, Ops.XmlPathFor(level.Name));
-                last = level;
+                string name = LocationListService.MakeLevelName(location.Name, mode, location.GetGroup(mode).Count);
+                if (await ImportFileAsync(file, Ops.XmlPathFor(name), replace))
+                    last = Ops.CreateLevel(location, mode);
             }
+            if (last == null)
+                return;
             await Owner.SaveLevelsAsync();
             RebuildItems();
-            if (last != null)
-                SelectedItem = Items.FirstOrDefault(i => i.Name == last.Name);
+            SelectedItem = Items.FirstOrDefault(i => i.Name == last.Name);
             Owner.Locations.MarkDirty();
         });
     }
@@ -453,18 +456,10 @@ public sealed partial class LevelsPageViewModel : PmPageViewModel
             return;
 
         string target = Ops.XmlPathFor(item.Name);
-        string? native = files[0].TryGetLocalPath();
-        if (native != null && AppServices.FileSystem.TryGetRelativePath(native) == target)
-            return;
-
-        if (await AppServices.FileSystem.FileExistsAsync(target) &&
-            !await AppServices.Dialogs.ConfirmAsync(Loc.T("Level XML"), Loc.F("{0}.xml already exists and will be replaced. Continue?", item.Name), Loc.T("Replace"), Loc.T("Cancel"), MessageKind.Warning))
-            return;
-
         await RunAsync(Loc.T("Level XML"), async () =>
         {
-            await StorageImport.CopyFileAsync(AppServices.FileSystem, files[0], target);
-            await RefreshSelectionDetailsAsync();
+            if (await ImportFileAsync(files[0], target))
+                await RefreshSelectionDetailsAsync();
         });
     }
 
@@ -508,6 +503,8 @@ public sealed partial class LevelsPageViewModel : PmPageViewModel
 
         await RunAsync(Loc.T("Thumbnail"), async () =>
         {
+            if (!await ConfirmImageAsync(Ops.StoriesIconFolder, item.Name))
+                return;
             await Ops.SaveImageAsync(Ops.StoriesIconFolder, item.Name, png);
             await LoadItemThumbnailAsync(item);
             await RefreshSelectionDetailsAsync();

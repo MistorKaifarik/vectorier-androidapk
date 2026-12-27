@@ -25,15 +25,10 @@ public class TransformManager
             foreach (var t in system.Storage)
             {
                 if (t.Type == Type.Move)
-                {
                     t.Runner.AddMoveSystem((MoveTransform)t);
-                    t.Runner.TransformationStart();
-                }
-                if (t.Type == Type.Scale)
-                {
-                    t.Runner.TransformationStart();
-                }
             }
+            if (system.Storage.Exists(t => t.Type is Type.Move or Type.Scale))
+                system.Parent.TransformationStart();
             _storage.Add(system);
         }
 
@@ -80,7 +75,8 @@ public class TransformManager
         }
         for (int i = 0; i < _flushStorage.Count; i++)
         {
-            _flushStorage[i].Parent.TransformationEnd();
+            if (_flushStorage[i].Storage.Exists(t => t.Type is Type.Move or Type.Scale))
+                _flushStorage[i].Parent.TransformationEnd();
             _storage.Remove(_flushStorage[i]);
         }
         _flushStorage.Clear();

@@ -3,7 +3,6 @@ using System;
 using System.Numerics;
 using Vectorier.Gameplay.Rl;
 using Vectorier.Gameplay.Runners.Animation;
-using Vectorier.Gameplay.Utilities;
 
 namespace Vectorier.Gameplay.Runners;
 
@@ -54,6 +53,12 @@ public class VisualRunner : Runner
 
         Z = Order * -0.0001f - 1;
 
+        // The XML bounds of a rotated image aren't its width and height.
+        if (matrix is { } basis)
+        {
+            width = new Vector2(basis.A, basis.B).Length();
+            height = new Vector2(basis.C, basis.D).Length();
+        }
         Width = width;
         Height = height;
         DefaultWidth = width;
@@ -96,6 +101,8 @@ public class VisualRunner : Runner
                 Matrix = Matrix,
                 Z = Z
             };
+            if (Animation.Atlas is { Count: > 0 } atlas)
+                SetNaturalSize(atlas[0].RealSize);
             Animation.Play();
             return;
         }
@@ -106,29 +113,62 @@ public class VisualRunner : Runner
             Z = Z
         };
         Image.GenerateContent();
+        SetNaturalSize(new Vector2(Image.Texture.Width, Image.Texture.Height));
+    }
+
+    private void SetNaturalSize(Vector2 size)
+    {
+        if (!float.IsFinite(Width) || Width < 0)
+            DefaultWidth = size.X;
+        if (!float.IsFinite(Height) || Height < 0)
+            DefaultHeight = size.Y;
+        TransformResize(new Vector2(DefaultWidth, DefaultHeight));
     }
 
     public override void Reset()
     {
         base.Reset();
+        TransformColor(DefaultColor);
         _dynamicAngle = 0;
-        UpdateRotation();
+        TransformResize(new Vector2(DefaultWidth, DefaultHeight));
+    }
+
+    public override void TransformResize(Vector2 size)
+    {
+        Width = size.X;
+        Height = size.Y;
+        if (Image != null)
+        {
+            Image.Width = Width;
+            Image.Height = Height;
+        }
+        if (Animation != null)
+        {
+            Animation.Width = Width;
+            Animation.Height = Height;
+        }
+        UpdateMatrix();
     }
 
     public override void TransformRotate(float angle)
     {
         _dynamicAngle += angle;
-        UpdateRotation();
+        UpdateMatrix();
     }
 
-    private void UpdateRotation()
+    private void UpdateMatrix()
     {
         var matrix = Matrix;
+        if (matrix is { } original && (Width != DefaultWidth || Height != DefaultHeight))
+        {
+            // Scale the original axes so flips, skew and the pivot survive repeated resizes.
+            matrix = original * Gameplay.Matrix.Scale(
+                DefaultWidth > 0 ? Width / DefaultWidth : 0,
+                DefaultHeight > 0 ? Height / DefaultHeight : 0);
+        }
         if (_dynamicAngle != 0)
         {
-            var basis = matrix ?? Gameplay.Matrix.Scale(
-                Image?.Width ?? (Width > 0 ? Width : Animation?.Atlas?.Texture.Width ?? Width),
-                Image?.Height ?? (Height > 0 ? Height : Animation?.Atlas?.Texture.Height ?? Height));
+            var basis = matrix ?? Gameplay.Matrix.Scale(Width, Height);
             var rotated = Gameplay.Matrix.Rotation(_dynamicAngle * MathF.PI / 180) * basis;
             rotated.Tx = basis.Tx;
             rotated.Ty = basis.Ty;
@@ -140,28 +180,12 @@ public class VisualRunner : Runner
             Animation.Matrix = matrix;
     }
 
-    public override void TransformColor(Vectorier.Gameplay.Rl.Color delta)
-    {
-
-        Color.Add(delta);
-        UpdateColor();
-    }
-
-    public override void TransformColorEnd(Vectorier.Gameplay.Rl.Color color)
+    public override void TransformColor(Color color)
     {
         Color = color;
-        UpdateColor();
+        if (Image != null)
+            Image.Color = color;
     }
 
-    public void UpdateColor()
-    {
-        if (Color.R < 0f)
-        {
-            return;
-        }
-        if (Image != null)
-        {
-            Image.Color = Color;
-        }
-    }
+    public override void TransformColorEnd(Color color) => TransformColor(color);
 }

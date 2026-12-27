@@ -151,10 +151,7 @@ public sealed partial class FileListPageViewModel : PmPageViewModel
                     continue;
                 }
                 string target = VPath.Combine(FolderPath, file.Name);
-                bool exists = await AppServices.FileSystem.FileExistsAsync(target);
-                if (exists && !await replace.AskAsync(Loc.F("'{0}' already exists. Replace it?", file.Name)))
-                    continue;
-                await StorageImport.CopyFileAsync(AppServices.FileSystem, file, target);
+                await ImportFileAsync(file, target, replace);
             }
             // Musics and Sounds: the game plays WAV files only.
             if (refused.Count > 0)

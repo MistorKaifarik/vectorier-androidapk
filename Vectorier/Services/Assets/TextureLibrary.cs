@@ -425,7 +425,8 @@ public sealed class TextureLibrary
     public async Task<List<string>> ImportAsync(IReadOnlyList<(string FileName, Func<Task<byte[]>> Read)> files, Func<string, Task<bool>>? confirmOverwrite = null)
     {
         var imported = new List<string>();
-        var byName = files.ToDictionary(f => f.FileName, f => f, StringComparer.OrdinalIgnoreCase);
+        var byName = files.DistinctBy(f => f.FileName, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(f => f.FileName, StringComparer.OrdinalIgnoreCase);
 
         foreach (var (fileName, read) in files)
         {
@@ -439,8 +440,14 @@ public sealed class TextureLibrary
 
             string folder = atlas != null ? _project.AnimatedTexturesFolder : _project.TexturesFolder;
             string target = VPath.Combine(folder, fileName);
-            if (await _fs.FileExistsAsync(target) && confirmOverwrite != null && !await confirmOverwrite(fileName))
-                continue;
+            if (confirmOverwrite != null)
+            {
+                string? existing = await _fs.FileExistsAsync(target) ? fileName : null;
+                if (atlas is { } sidecar && await _fs.FileExistsAsync(VPath.Combine(folder, sidecar.Item1)))
+                    existing = existing == null ? sidecar.Item1 : $"{fileName}, {sidecar.Item1}";
+                if (existing != null && !await confirmOverwrite(existing))
+                    continue;
+            }
 
             await _fs.WriteAllBytesAsync(target, await read());
             if (atlas is { } a)

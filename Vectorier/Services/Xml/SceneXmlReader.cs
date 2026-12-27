@@ -295,8 +295,8 @@ public sealed class SceneXmlReader
             t.Sizes.Add(new DynamicSize
             {
                 Frames = Num.ParseInt(size.Attribute("Frames")?.Value),
-                FinalWidth = Num.Parse(size.Attribute("FinalWidth")?.Value),
-                FinalHeight = Num.Parse(size.Attribute("FinalHeight")?.Value),
+                FinalWidth = Num.Parse(size.Attribute("FinalWidth")?.Value, -1),
+                FinalHeight = Num.Parse(size.Attribute("FinalHeight")?.Value, -1),
             });
         }
 

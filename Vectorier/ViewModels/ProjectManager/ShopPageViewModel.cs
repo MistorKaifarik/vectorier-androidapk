@@ -264,9 +264,10 @@ public abstract partial class ShopPageViewModel : PmPageViewModel
         // The crop window always opens: the image is saved at exactly 256 × 226.
         byte[]? png = await ImageCrop.CropAsync(file, ImageTarget.ShopImage);
         if (png == null) return;
-        if (string.IsNullOrEmpty(item.Item.ShopImage)) item.Item.ShopImage = "SHOP_" + item.Name;
-        if (!await ReplaceImageAsync(ShopIcons, item.Item.ShopImage, png))
+        string name = string.IsNullOrEmpty(item.Item.ShopImage) ? "SHOP_" + item.Name : item.Item.ShopImage;
+        if (!await ReplaceImageAsync(ShopIcons, name, png))
             return;
+        item.Item.ShopImage = name;
         await LoadImagesAsync(item);
         await SaveAsync();
     }
@@ -290,6 +291,8 @@ public abstract partial class ShopPageViewModel : PmPageViewModel
     {
         try
         {
+            if (!await ConfirmImageAsync(folder, name))
+                return false;
             await ImageLoader.ReplacePngAsync(AppServices.FileSystem, folder, name, png);
             return true;
         }

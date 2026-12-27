@@ -9,14 +9,12 @@ namespace Vectorier.Gameplay.Transformation;
 public class ColorTransform : TransformPrototype
 {
     private int _frames;
-
     private int _currentFrame;
-
-    private Color _startColor;
-
+    private Color? _startColor;
     private Color _endColor;
+    private Color _from;
 
-    private Color _deltaColor;
+    public int StartFrame { get; set; }
 
     public override int Frames => _frames;
 
@@ -35,60 +33,40 @@ public class ColorTransform : TransformPrototype
 
     public override void Parse(XmlNode node)
     {
-        _frames = (int)node.Attributes["Frames"].ParseFloat(1f);
-        ParseColor(node.Attributes["ColorStart"], ref _startColor, new Color(-1f, -1f, -1f, -1f));
-        ParseColor(node.Attributes["ColorFinish"], ref _endColor, new Color(1f, 1f, 1f, 1f));
-    }
-
-    private static void ParseColor(XmlAttribute attr, ref Color color, Color defColor)
-    {
-        if (attr == null || attr.Value.Length == 0)
-        {
-            color = defColor;
-        }
-        else
-        {
-            color = ColorUtils.FromHex(attr.Value);
-        }
+        _frames = System.Math.Max(1, (int)node.Attributes["Frames"].ParseFloat(1f));
+        string start = node.Attributes["ColorStart"]?.Value;
+        string finish = node.Attributes["ColorFinish"]?.Value;
+        _startColor = string.IsNullOrEmpty(start) ? null : ColorUtils.FromHex(start);
+        _endColor = string.IsNullOrEmpty(finish) ? Color.White : ColorUtils.FromHex(finish);
     }
 
     public override bool Iteration()
     {
         if (_Runner == null || _Pause)
-        {
             return false;
-        }
-        _currentFrame++;
-        if (_currentFrame >= _frames)
+
+        int frame = ++_currentFrame - StartFrame;
+        if (frame <= 0)
+            return true;
+        if (frame == 1)
+            _from = _startColor ?? (_Runner as VisualRunner)?.Color ?? Color.White;
+        if (frame >= _frames)
         {
             _Runner.TransformColorEnd(_endColor);
             _Pause = true;
             return false;
         }
 
-        _Runner.TransformColor(_deltaColor);
+        // Interpolate from the endpoints so small fades don't round away between frames.
+        double t = (double)frame / _frames;
+        byte Blend(byte a, byte b) => (byte)System.Math.Round(a + (b - a) * t);
+        _Runner.TransformColor(new Color(Blend(_from.R, _endColor.R), Blend(_from.G, _endColor.G),
+            Blend(_from.B, _endColor.B), Blend(_from.A, _endColor.A)));
         return true;
     }
 
     public override void CalcDelta()
     {
-        VisualRunner visualRunner = _Runner as VisualRunner;
-        if (_startColor.R < 0f)
-        {
-            if (visualRunner != null)
-            {
-                _startColor = visualRunner.Color;
-            }
-        }
-        else
-        {
-            if (visualRunner != null)
-            {
-                visualRunner.Color = _startColor;
-            }
-        }
-        _deltaColor = ColorUtils.Substract(_endColor, _startColor);
-        _deltaColor = _deltaColor.Divide(_frames);
     }
 
     public override void Reset()
@@ -97,13 +75,11 @@ public class ColorTransform : TransformPrototype
         _currentFrame = 0;
     }
 
-    public override TransformPrototype Clone()
+    public override TransformPrototype Clone() => new ColorTransform
     {
-        var color = new ColorTransform();
-        color._startColor = _startColor;
-        color._endColor = _endColor;
-        color._deltaColor = _deltaColor;
-        color._frames = _frames;
-        return color;
-    }
+        _startColor = _startColor,
+        _endColor = _endColor,
+        _frames = _frames,
+        StartFrame = StartFrame,
+    };
 }

@@ -1,9 +1,11 @@
 using System;
 using System.Threading.Tasks;
 using Avalonia;
+using Avalonia.Platform.Storage;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Vectorier.Services;
+using Vectorier.Services.IO;
 using Vectorier.Services.Localization;
 using Vectorier.Services.Projects;
 
@@ -41,6 +43,30 @@ public abstract partial class PmPageViewModel : ViewModelBase
     partial void OnSearchTextChanged(string value) => ApplyFilter();
 
     protected virtual void ApplyFilter() { }
+
+    protected static async Task<bool> ImportFileAsync(IStorageFile file, string target, ReplaceAsker? replace = null)
+    {
+        var fs = AppServices.FileSystem;
+        if (file.TryGetLocalPath() is { } local && fs.TryGetRelativePath(local) == target)
+            return true;
+        if (await fs.FileExistsAsync(target) &&
+            !await (replace ?? new ReplaceAsker(Loc.T("Import"))).AskAsync(Loc.F("'{0}' already exists. Replace it?", VPath.GetFileName(target))))
+            return false;
+        await StorageImport.CopyFileAsync(fs, file, target);
+        return true;
+    }
+
+    protected static async Task<bool> ConfirmImageAsync(string folder, string name)
+    {
+        // Saving a cropped PNG also removes older JPEGs.
+        foreach (var extension in new[] { ".png", ".jpg", ".jpeg" })
+        {
+            string file = name + extension;
+            if (await AppServices.FileSystem.FileExistsAsync(VPath.Combine(folder, file)))
+                return await new ReplaceAsker(Loc.T("Import")).AskAsync(Loc.F("'{0}' already exists. Replace it?", file));
+        }
+        return true;
+    }
 
     /// <summary>Called when another category is selected (stops sound previews, for example).</summary>
     public virtual void OnDeactivated() { }
