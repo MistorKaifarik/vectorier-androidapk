@@ -129,14 +129,14 @@ public class ControllerTrigger
         switch (trigger.CollisionType)
         {
             case TriggerRunner.TriggerColisionType.OneNode:
-                return trigger.Hit(GetNode(trigger).Start);
+                return GetNode(trigger) is { } node && trigger.Hit(node.Start);
             case TriggerRunner.TriggerColisionType.MultiNode:
                 {
                     string text = null;
                     for (int i = 0; i < trigger.TriggerNodesName.Count; i++)
                     {
                         text = trigger.CollisionNodeName = trigger.TriggerNodesName[i];
-                        if (trigger.Hit(GetNode(text).Start))
+                        if (GetNode(text) is { } part && trigger.Hit(part.Start))
                         {
                             return true;
                         }

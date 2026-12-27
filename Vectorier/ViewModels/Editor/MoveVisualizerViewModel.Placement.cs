@@ -164,6 +164,13 @@ public partial class MoveVisualizerViewModel
     /// <summary>The &lt;ForceAnimation&gt; actions the trigger runs (its own loops and its template's).</summary>
     public async Task<List<Services.Triggers.TriggerForcedAnimation>> FindTriggerAnimationsAsync(TriggerElement trigger)
     {
+        string content = trigger.ContentXml;
+        var templates = await LoadTriggerTemplatesAsync();
+        return await Task.Run(() => Services.Triggers.TriggerAnimationResolver.Find(content, templates));
+    }
+
+    private async Task<XElement?> LoadTriggerTemplatesAsync()
+    {
         XElement? templates = null;
         try
         {
@@ -175,8 +182,7 @@ public partial class MoveVisualizerViewModel
         {
             // without templates: only the trigger's own loops
         }
-        string content = trigger.ContentXml;
-        return await Task.Run(() => Services.Triggers.TriggerAnimationResolver.Find(content, templates));
+        return templates;
     }
 
     /// <summary>

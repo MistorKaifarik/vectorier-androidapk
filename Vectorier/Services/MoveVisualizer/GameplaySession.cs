@@ -13,6 +13,7 @@ using Vectorier.Gameplay.User;
 using Vectorier.Models.Scene;
 using Vectorier.Services.Game;
 using Vectorier.Services.Projects;
+using Vectorier.Services.Triggers;
 using Vectorier.Services.Xml;
 
 namespace Vectorier.Services.MoveVisualizer;
@@ -25,7 +26,7 @@ public sealed record GameplaySpawn(System.Numerics.Vector2 Position, string Anim
 
 /// <summary>
 /// Move Visualizer, Gameplay spawn mode: the editor's integrated game (Gameplay folder, <see cref="GameHost"/>) runs
-/// a level made of the open level's Platforms, Trapezoids and Areas only, with Editor/MoveVisualizer/runner.xml as
+/// a level made of the open level's Platforms, Trapezoids, Areas and player triggers, with Editor/MoveVisualizer/runner.xml as
 /// the player. The game moves the character (its moves, physics, platforms and Areas); nothing is drawn by it here:
 /// the Move Visualizer draws the character on the Scene View. It advances in the game's fixed 1/60 s ticks and is
 /// controlled with the arrow keys. A level played in the Game View takes the game back (<see cref="GameHost.Taken"/>).
@@ -44,6 +45,8 @@ public sealed class GameplaySession
 
     private LevelMainController? _controller;
     private ModelHuman? _model;
+
+    internal XElement? TriggerTemplates { get; set; }
 
     // The game is one: a level played takes it, this character is gone then.
     private void OnTaken()
@@ -110,14 +113,15 @@ public sealed class GameplaySession
     // ================= THE LEVEL ================= //
 
     /// <summary>
-    /// The level the game plays: the open level's Platforms, Trapezoids and Areas (Catch and Help Areas, which belong
+    /// The temporary level includes player triggers, Platforms, Trapezoids and Areas (Catch and Help Areas, which belong
     /// to the hunters and the tutorial, are left out), each as the editor saves it, at its level position (Objects'
     /// own and referenced content included; Hunter Mode-only elements left out). Everything else (images,
-    /// triggers, items, models) is not part of it: only the character moves.
+    /// items, models) is not part of it: only the character moves.
     /// </summary>
-    private static XDocument BuildLevel(Func<ObjectDefinition, IEnumerable<SceneElement>> content, IEnumerable<SceneElement> roots)
+    private XDocument BuildLevel(Func<ObjectDefinition, IEnumerable<SceneElement>> content, IEnumerable<SceneElement> roots)
     {
         var writer = new SceneXmlWriter();
+        var index = TriggerAnimationResolver.IndexTemplates(TriggerTemplates);
         var elements = new XElement("Content");
 
         void Visit(SceneElement element, Vector2 parent, int depth)
@@ -138,11 +142,13 @@ public sealed class GameplaySession
                             Visit(child, inner, depth + 1);
                         return;
                     }
-                case PlatformElement or TrapezoidElement or AreaElement:
+                case PlatformElement or TrapezoidElement or AreaElement or TriggerElement:
                     {
                         if (writer.WriteElement(element) is not XElement x)
                             return;
                         if (x.Name.LocalName == "Area" && (string?)x.Attribute("Type") is "Catch" or "Help")
+                            return;
+                        if (element is TriggerElement && !TriggerAnimationResolver.PrepareGameplayTrigger(x, index))
                             return;
                         // The game puts an element at its object's position plus its own: one object per position.
                         elements.Add(new XElement("Object",
@@ -191,6 +197,7 @@ public sealed class GameplaySession
             var user = new UserData("")
             {
                 Name = "Player",
+                AI = 0,
                 BirthSpawn = string.Empty,
                 IsSelf = true,
                 IsTrick = true,

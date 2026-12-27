@@ -38,7 +38,7 @@
             <StackPanel Margin="18,14" Spacing="8" VerticalAlignment="Center" MaxWidth="510">
                 <TextBlock FontSize="15" FontWeight="SemiBold" Text="{l:Tr 'Animate a selection'}" />
                 <TextBlock TextWrapping="Wrap" Classes="dim" IsVisible="{Binding CanBind}"
-                           Text="{l:Tr 'Frame 0 is your starting pose. Choose a later frame, move the element in the Scene, then click Add Key. Save the transformation before saving your level.'}" />
+                           Text="{l:Tr 'Select an object and Edit Selected Elements'}" />
                 <TextBlock TextWrapping="Wrap" Classes="dim" IsVisible="{Binding NothingSelected}"
                            Text="{l:Tr 'Select an element in the Scene or Hierarchy to create or edit its animation.'}" />
                 <TextBlock TextWrapping="Wrap" Classes="dim" IsVisible="{Binding UnsupportedSelection}"
@@ -133,17 +133,14 @@
                         <StackPanel Orientation="Horizontal" Spacing="2">
                             <ComboBox Name="Transformations" DataContext="{Binding ActiveTrack}" Width="142" SelectionChanged="OnTransformationPicked"
                                       PlaceholderText="{l:Tr '(new)'}" ToolTip.Tip="{l:Tr 'Transformation'}" />
-                            <Button Classes="tool" Name="Manage" ToolTip.Tip="{l:Tr 'Transformation options'}">
-                                <PathIcon Data="{StaticResource Icon.DotsVertical}" />
-                                <Button.Flyout>
-                                    <MenuFlyout>
-                                        <MenuItem Header="{l:Tr 'New transformation'}" Click="OnNewTransformation" />
-                                        <MenuItem Header="{l:Tr 'Rename'}" Click="OnRename" IsEnabled="{Binding OwnsTransformation}" />
-                                        <Separator />
-                                        <MenuItem Header="{l:Tr 'Clear Timeline'}" Command="{Binding ClearKeysCommand}" />
-                                        <MenuItem Header="{l:Tr 'Remove transformation'}" Click="OnRemoveTransformation" IsEnabled="{Binding OwnsTransformation}" />
-                                    </MenuFlyout>
-                                </Button.Flyout>
+                            <Button Classes="tool" Command="{Binding NewTransformationCommand}" ToolTip.Tip="{l:Tr 'New transformation'}">
+                                <PathIcon Data="{StaticResource Icon.Plus}" />
+                            </Button>
+                            <Button Classes="tool" Click="OnRemoveTransformation" IsEnabled="{Binding OwnsTransformation}" ToolTip.Tip="{l:Tr 'Remove transformation'}">
+                                <PathIcon Data="{StaticResource Icon.Minus}" />
+                            </Button>
+                            <Button Classes="tool" Click="OnRename" IsEnabled="{Binding OwnsTransformation}" ToolTip.Tip="{l:Tr 'Rename Transformation'}">
+                                <PathIcon Data="{StaticResource Icon.Pencil}" />
                             </Button>
                         </StackPanel>
                         <StackPanel Orientation="Horizontal" Spacing="4">

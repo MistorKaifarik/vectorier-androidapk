@@ -429,6 +429,15 @@ public partial class EditorView : UserControl
             return;
         }
 
+        if (_vm.MoveVisualizer.IsGameplaySpawned && mods == KeyModifiers.None && e.Key == Key.R)
+        {
+            var visualizer = _vm.MoveVisualizer;
+            if (_heldKeys.Add(e.Key) && !visualizer.IsBusy && visualizer.RestartCommand.CanExecute(null))
+                visualizer.RestartCommand.Execute(null);
+            e.Handled = true;
+            return;
+        }
+
         // A Gameplay runner in the level: the arrow keys play it (one press per tap, like the game) instead of nudging.
         if (_vm.MoveVisualizer.IsGameplaySpawned && mods == KeyModifiers.None && e.Key is Key.Left or Key.Right or Key.Up or Key.Down)
         {

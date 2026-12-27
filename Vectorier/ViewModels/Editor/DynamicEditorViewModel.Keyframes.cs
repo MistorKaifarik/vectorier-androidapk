@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using CommunityToolkit.Mvvm.Input;
-using Vectorier.Services;
 using Vectorier.Services.Localization;
 
 namespace Vectorier.ViewModels.Editor;
@@ -152,18 +151,6 @@ public partial class DynamicEditorViewModel
         {
             track.Keys.RemoveAll(k => k.Frame == TrackFrame(track));
         }
-        KeysChanged(track);
-    }
-
-    [RelayCommand]
-    private async System.Threading.Tasks.Task ClearKeys(DynamicTrack? track)
-    {
-        track ??= ActiveTrack;
-        if (track == null) return;
-        if (!await AppServices.Dialogs.ConfirmAsync(Loc.T("Clear Timeline"), Loc.F("Clear all keyframes on '{0}'?", track.Header), Loc.T("Clear")))
-            return;
-        track.Keys.Clear();
-        track.SelectedFrames.Clear();
         KeysChanged(track);
     }
 

@@ -108,8 +108,6 @@ public partial class DynamicEditorView : UserControl
             vm.ActiveTrack = track;
     }
 
-    private void OnNewTransformation(object? sender, RoutedEventArgs e) => Vm?.NewTransformationCommand.Execute(Vm.ActiveTrack);
-
     private async void OnRemoveTransformation(object? sender, RoutedEventArgs e)
     {
         if (Vm is not { ActiveTrack: { } track, OwnsTransformation: true } vm) return;

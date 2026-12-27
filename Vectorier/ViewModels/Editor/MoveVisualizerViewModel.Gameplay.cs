@@ -62,6 +62,7 @@ public partial class MoveVisualizerViewModel
             if (await EnsureModelAsync() is not { } model)
                 return false;
             await GameplaySession.LoadAsync(_editor.Project, model.Data);
+            Gameplay.TriggerTemplates = await LoadTriggerTemplatesAsync();
             _gameplayRestPose = model.GamePose;
             return true;
         }
@@ -119,8 +120,8 @@ public partial class MoveVisualizerViewModel
             _autoTrick = autoTrick;
             GameplayStateText = Gameplay.StateText;
             StatusMessage = IsPlacementActive
-                ? Loc.T("Arrow keys play the runner. Click again to spawn it somewhere else, Esc to stop spawning.")
-                : Loc.T("Arrow keys play the runner.");
+                ? Loc.T("Arrow keys play the runner. Press R to restart. Click again to spawn it somewhere else, Esc to stop spawning.")
+                : Loc.T("Arrow keys play the runner. Press R to restart.");
             if (!_gameplayTimer.IsEnabled)
                 _gameplayTimer.Start();
             Gameplay.Advance(); // starts its clock
