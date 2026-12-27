@@ -4,148 +4,202 @@
              xmlns:vm="using:Vectorier.ViewModels.Editor"
              xmlns:c="using:Vectorier.Controls"
              x:Class="Vectorier.Views.Editor.DynamicEditorView"
-             x:DataType="vm:DynamicEditorViewModel">
+             x:DataType="vm:DynamicEditorViewModel"
+             Background="{DynamicResource AppPanelBackground}">
     <UserControl.Styles>
-        <Style Selector="Border.track">
-            <Setter Property="BorderBrush" Value="{DynamicResource AppBorder}" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="Margin" Value="4,3" />
-            <Setter Property="Padding" Value="6,4" />
-            <Setter Property="Background" Value="{DynamicResource AppPanelBackground}" />
-        </Style>
-        <Style Selector="Border.track.active">
-            <Setter Property="BorderBrush" Value="{DynamicResource AppAccent}" />
-        </Style>
         <Style Selector="NumericUpDown">
             <Setter Property="MinHeight" Value="22" />
-            <!-- In the wrapping toolbar the field is as tall as the buttons: keep it and its text centered. -->
             <Setter Property="VerticalAlignment" Value="Center" />
-            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="ShowButtonSpinner" Value="False" />
         </Style>
         <Style Selector="ToggleButton.autokey:checked Ellipse">
             <Setter Property="Fill" Value="#E81123" />
         </Style>
+        <Style Selector="Border.track">
+            <Setter Property="Background" Value="{DynamicResource AppPanelAltBackground}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource AppBorder}" />
+            <Setter Property="BorderThickness" Value="0,0,0,1" />
+        </Style>
+        <Style Selector="Border.track.active">
+            <Setter Property="Background" Value="{DynamicResource AppSelection}" />
+        </Style>
+        <Style Selector="Border.track.active Border.indicator">
+            <Setter Property="Background" Value="{DynamicResource AppAccent}" />
+        </Style>
+        <Style Selector="Rectangle.divider">
+            <Setter Property="Width" Value="1" />
+            <Setter Property="Margin" Value="5,4" />
+            <Setter Property="Fill" Value="{DynamicResource AppBorder}" />
+        </Style>
     </UserControl.Styles>
 
-    <DockPanel>
-        <!-- Top bar -->
-        <Border DockPanel.Dock="Top" Classes="toolbar">
-            <DockPanel>
-                <StackPanel Orientation="Horizontal" Spacing="2" DockPanel.Dock="Right">
-                    <TextBlock Classes="dim" VerticalAlignment="Center" Margin="0,0,6,0" IsVisible="{Binding IsBound}"
-                               Text="{Binding Tracks.Count, Converter={x:Static l:FormatTrConverter.Instance}, ConverterParameter='{}{0} element(s)'}" />
-                    <Button Classes="tool" Command="{Binding AddTriggerCommand}" IsVisible="{Binding IsBound}" ToolTip.Tip="{l:Tr 'Add a trigger that plays these transformations'}">
-                        <StackPanel Orientation="Horizontal" Spacing="4"><PathIcon Data="{StaticResource Icon.Plus}" /><TextBlock Text="{l:Tr 'Add Trigger'}" /></StackPanel>
-                    </Button>
-                    <Button Classes="tool" Command="{Binding ExitCommand}" IsVisible="{Binding IsBound}" ToolTip.Tip="{l:Tr 'Stop editing&#10;Restores the elements'}">
-                        <StackPanel Orientation="Horizontal" Spacing="4"><PathIcon Data="{StaticResource Icon.Close}" /><TextBlock Text="{l:Tr 'Exit'}" /></StackPanel>
-                    </Button>
-                </StackPanel>
-                <!-- Wraps onto a second line when the window is narrow (display scaling above 100%) instead of overlapping. -->
-                <WrapPanel ItemSpacing="2" LineSpacing="2">
-                    <ToggleButton Classes="tool" IsChecked="{Binding IsPlaying, Mode=OneWay}" Command="{Binding TogglePlayCommand}" ToolTip.Tip="{l:Tr 'Play / Pause (Space)'}">
-                        <PathIcon Data="{StaticResource Icon.Play}" />
-                    </ToggleButton>
-                    <TextBlock Text="{l:Tr 'Frame'}" Classes="dim" Margin="4,0" />
-                    <NumericUpDown Value="{Binding Frame, Converter={x:Static c:IntToDecimalConverter.Instance}}" FormatString="0" Minimum="0"
-                                   Width="80" ShowButtonSpinner="False" />
-                    <TextBlock Text="{Binding FrameText}" Classes="dim" Margin="4,0" />
-                    <TextBlock Text="{l:Tr 'FPS'}" Classes="dim" Margin="8,0,4,0" />
-                    <NumericUpDown Value="{Binding Fps, Converter={x:Static c:IntToDecimalConverter.Instance}}" FormatString="0" Minimum="1" Maximum="240"
-                                   Width="60" ShowButtonSpinner="False" />
-                    <Rectangle Width="1" Margin="6,3" Fill="{DynamicResource AppBorder}" />
-                    <ToggleButton Classes="tool" IsChecked="{Binding CustomEase}" ToolTip.Tip="{l:Tr 'Custom ease&#10;Drag the curve handle in the Scene'}">
-                        <TextBlock Text="{l:Tr 'Custom Ease'}" />
-                    </ToggleButton>
-                    <ToggleButton Classes="tool" IsChecked="{Binding Onion}" ToolTip.Tip="{l:Tr 'Onion skin&#10;Show the previous and next keys'}">
-                        <TextBlock Text="{l:Tr 'Onion'}" />
-                    </ToggleButton>
-                    <ToggleButton Classes="tool" IsChecked="{Binding ShowPath}" ToolTip.Tip="{l:Tr 'Show motion paths'}">
-                        <TextBlock Text="{l:Tr 'Path'}" />
-                    </ToggleButton>
-                    <ToggleButton Classes="tool autokey" IsChecked="{Binding AutoKey}"
-                                  ToolTip.Tip="{l:Tr 'Auto Key&#10;Changing an element adds a key at the playhead'}">
-                        <StackPanel Orientation="Horizontal" Spacing="5">
-                            <Ellipse Width="8" Height="8" Fill="{DynamicResource AppForegroundDim}" VerticalAlignment="Center" />
-                            <TextBlock Text="{l:Tr 'Auto Key'}" />
-                        </StackPanel>
-                    </ToggleButton>
-                    <TextBlock Text="{l:Tr 'Zoom'}" Classes="dim" Margin="8,0,4,0" />
-                    <Slider Minimum="0.2" Maximum="8" Value="{Binding Zoom}" Width="100" VerticalAlignment="Center" Margin="0,-8" />
-                    <StackPanel Orientation="Horizontal" Spacing="6" Margin="8,0,0,0" IsVisible="{Binding HasActiveKey}">
-                        <Rectangle Width="1" Margin="0,3" Fill="{DynamicResource AppBorder}" />
-                        <TextBlock Text="{l:Tr 'Key ease'}" Classes="dim" VerticalAlignment="Center" />
-                        <ComboBox ItemsSource="{x:Static vm:DynamicEditorViewModel.EasePresets}" SelectedItem="{Binding ActiveEase}" Width="110" IsVisible="{Binding ShowEaseCombo}" />
-                        <StackPanel Orientation="Horizontal" Spacing="4" IsVisible="{Binding ShowSupport}">
-                            <TextBlock Text="{l:Tr 'Support'}" Classes="dim" VerticalAlignment="Center" />
-                            <NumericUpDown Value="{Binding SupportX, Converter={x:Static c:DoubleToDecimalConverter.Instance}}" FormatString="0.###" Width="90" ShowButtonSpinner="False" ToolTip.Tip="{l:Tr 'X (from the previous key)'}" />
-                            <NumericUpDown Value="{Binding SupportY, Converter={x:Static c:DoubleToDecimalConverter.Instance}}" FormatString="0.###" Width="90" ShowButtonSpinner="False" ToolTip.Tip="{l:Tr 'Y, up is positive (from the previous key)'}" />
-                        </StackPanel>
+    <Panel>
+        <ScrollViewer IsVisible="{Binding !IsBound}">
+            <StackPanel Margin="18,14" Spacing="8" VerticalAlignment="Center" MaxWidth="510">
+                <TextBlock FontSize="15" FontWeight="SemiBold" Text="{l:Tr 'Animate a selection'}" />
+                <TextBlock TextWrapping="Wrap" Classes="dim" IsVisible="{Binding CanBind}"
+                           Text="{l:Tr 'Frame 0 is your starting pose. Choose a later frame, move the element in the Scene, then click Add Key. Save the transformation before saving your level.'}" />
+                <TextBlock TextWrapping="Wrap" Classes="dim" IsVisible="{Binding NothingSelected}"
+                           Text="{l:Tr 'Select an element in the Scene or Hierarchy to create or edit its animation.'}" />
+                <TextBlock TextWrapping="Wrap" Classes="dim" IsVisible="{Binding UnsupportedSelection}"
+                           Text="{l:Tr 'This selection cannot be animated. Try an image, object or platform.'}" />
+                <Button Classes="accent" HorizontalAlignment="Left" Command="{Binding EditSelectionCommand}" IsEnabled="{Binding CanBind}">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <PathIcon Data="{StaticResource Icon.Timeline}" />
+                        <TextBlock Text="{l:Tr 'Edit Selected Elements'}" />
                     </StackPanel>
-                </WrapPanel>
-            </DockPanel>
-        </Border>
-
-        <!-- Bind prompt -->
-        <StackPanel DockPanel.Dock="Top" Margin="12,8" Spacing="6" IsVisible="{Binding !IsBound}">
-            <TextBlock Classes="dim" TextWrapping="Wrap"
-                       Text="{l:Tr 'Select one or more elements (Cameras and Models cannot be animated), then start editing. Scrub the timeline, move the element in the Scene and press Add Key; Save writes the keys into the element\'s Transformation.'}" />
-            <Button HorizontalAlignment="Left" Command="{Binding BindSelectionCommand}" IsEnabled="{Binding CanBind}">
-                <StackPanel Orientation="Horizontal" Spacing="6"><PathIcon Data="{StaticResource Icon.Timeline}" /><TextBlock Text="{l:Tr 'Edit Selected Elements'}" /></StackPanel>
-            </Button>
-        </StackPanel>
-
-        <!-- Re-bind strip -->
-        <Border DockPanel.Dock="Top" Margin="4,4,4,0" Padding="6,3" Background="{DynamicResource AppPanelAltBackground}" BorderBrush="{DynamicResource AppBorder}" BorderThickness="1">
-            <Border.IsVisible>
-                <MultiBinding Converter="{x:Static BoolConverters.And}">
-                    <Binding Path="IsBound" />
-                    <Binding Path="!SelectionMatches" />
-                    <Binding Path="CanBind" />
-                </MultiBinding>
-            </Border.IsVisible>
-            <DockPanel>
-                <Button DockPanel.Dock="Right" Content="{l:Tr 'Edit Selection'}" Command="{Binding BindSelectionCommand}" />
-                <TextBlock Classes="dim" Text="{l:Tr 'The selection does not match the elements being edited.'}" />
-            </DockPanel>
-        </Border>
-
-        <!-- Tracks -->
-        <ScrollViewer IsVisible="{Binding IsBound}">
-            <ItemsControl ItemsSource="{Binding Tracks}">
-                <ItemsControl.ItemTemplate>
-                    <DataTemplate x:DataType="vm:DynamicTrack">
-                        <Border Classes="track" Classes.active="{Binding IsActive}">
-                            <StackPanel Spacing="4">
-                                <DockPanel>
-                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="4" VerticalAlignment="Top" Margin="6,0,0,0">
-                                        <TextBlock Text="{l:Tr 'End'}" Classes="dim" VerticalAlignment="Center" />
-                                        <NumericUpDown Value="{Binding TotalFrames, Converter={x:Static c:IntToDecimalConverter.Instance}}" FormatString="0" Minimum="1"
-                                                       Width="80" ShowButtonSpinner="False" Tag="{Binding}" ValueChanged="OnEndChanged" />
-                                        <Button Content="{l:Tr 'Add Key'}" Tag="{Binding}" Click="OnAddKey" ToolTip.Tip="{l:Tr 'Add a key at the playhead'}" />
-                                        <Button Content="{l:Tr 'Delete Key'}" Tag="{Binding}" Click="OnDeleteKey" ToolTip.Tip="{l:Tr 'Delete selected keys'}" />
-                                        <Button Content="{l:Tr 'Clear'}" Tag="{Binding}" Click="OnClear" />
-                                    </StackPanel>
-                                    <!-- Wraps when the panel is narrow (display scaling above 100%). -->
-                                    <WrapPanel ItemSpacing="6" LineSpacing="4">
-                                        <TextBlock Text="{Binding Header}" FontWeight="SemiBold" VerticalAlignment="Center" />
-                                        <TextBlock Text="{l:Tr 'Transformation'}" Classes="dim" Margin="12,0,0,0" VerticalAlignment="Center" />
-                                        <ComboBox ItemsSource="{Binding TransformationNames}" SelectedItem="{Binding TransformationName, Mode=OneWay}"
-                                                  Width="150" Tag="{Binding}" SelectionChanged="OnTransformationPicked" PlaceholderText="{l:Tr '(new)'}" />
-                                        <Button Classes="tool" Tag="{Binding}" Click="OnRename" ToolTip.Tip="{l:Tr 'Rename'}"><PathIcon Data="{StaticResource Icon.Pencil}" /></Button>
-                                        <Button Classes="tool" Tag="{Binding}" Click="OnNewTransformation" ToolTip.Tip="{l:Tr 'New transformation'}"><PathIcon Data="{StaticResource Icon.Plus}" /></Button>
-                                        <Button Classes="tool" Tag="{Binding}" Click="OnRemoveTransformation" ToolTip.Tip="{l:Tr 'Remove transformation'}"><PathIcon Data="{StaticResource Icon.Minus}" /></Button>
-                                        <Button Tag="{Binding}" Click="OnSave" ToolTip.Tip="{l:Tr 'Save as a transformation'}">
-                                            <StackPanel Orientation="Horizontal" Spacing="4"><PathIcon Data="{StaticResource Icon.Save}" /><TextBlock Text="{l:Tr 'Save'}" /></StackPanel>
-                                        </Button>
-                                    </WrapPanel>
-                                </DockPanel>
-                                <c:DynamicTimeline Track="{Binding}" Editor="{Binding $parent[UserControl].((vm:DynamicEditorViewModel)DataContext)}" Height="64" />
-                            </StackPanel>
-                        </Border>
-                    </DataTemplate>
-                </ItemsControl.ItemTemplate>
-            </ItemsControl>
+                </Button>
+            </StackPanel>
         </ScrollViewer>
-    </DockPanel>
+
+        <DockPanel IsVisible="{Binding IsBound}">
+            <!-- Playback and key tools stay put while the tracks scroll. -->
+            <Border DockPanel.Dock="Top" Classes="toolbar">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="2">
+                        <Button Classes="tool" Name="Options" ToolTip.Tip="{l:Tr 'Timeline options'}">
+                            <PathIcon Data="{StaticResource Icon.Tune}" />
+                            <Button.Flyout>
+                                <Flyout Placement="TopEdgeAlignedRight">
+                                    <StackPanel Width="224" Spacing="6">
+                                        <TextBlock FontWeight="SemiBold" Text="{l:Tr 'Timeline options'}" />
+                                        <DockPanel>
+                                            <NumericUpDown DockPanel.Dock="Right" Value="{Binding Fps, Converter={x:Static c:IntToDecimalConverter.Instance}}"
+                                                           FormatString="0" Minimum="1" Maximum="240" Width="64" ShowButtonSpinner="False" />
+                                            <TextBlock VerticalAlignment="Center" Text="{l:Tr 'FPS'}" />
+                                        </DockPanel>
+                                        <DockPanel>
+                                            <TextBlock DockPanel.Dock="Left" VerticalAlignment="Center" Margin="0,0,8,0" Text="{l:Tr 'Zoom'}" />
+                                            <Slider Minimum="0.01" Maximum="8" Value="{Binding Zoom}" />
+                                        </DockPanel>
+                                        <CheckBox IsChecked="{Binding ShowPath}" Content="{l:Tr 'Show motion paths'}" />
+                                        <CheckBox IsChecked="{Binding Onion}" Content="{l:Tr 'Onion skin'}" ToolTip.Tip="{l:Tr 'Show the previous and next keys'}" />
+                                        <CheckBox IsChecked="{Binding CustomEase}" Content="{l:Tr 'Custom Ease'}" ToolTip.Tip="{l:Tr 'Drag the curve handle in the Scene'}" />
+                                    </StackPanel>
+                                </Flyout>
+                            </Button.Flyout>
+                        </Button>
+                        <Button Classes="tool" Command="{Binding ExitCommand}" ToolTip.Tip="{l:Tr 'Exit Dynamic Editor'}">
+                            <PathIcon Data="{StaticResource Icon.Close}" />
+                        </Button>
+                    </StackPanel>
+                    <WrapPanel ItemSpacing="2" LineSpacing="2">
+                        <StackPanel Orientation="Horizontal">
+                            <Button Classes="tool" Click="OnPrevious" ToolTip.Tip="{l:Tr 'Previous key or start (Home)'}"><PathIcon Data="{StaticResource Icon.StepBackward}" /></Button>
+                            <Button Classes="tool" Command="{Binding TogglePlayCommand}" ToolTip.Tip="{l:Tr 'Play / Pause (Space)'}">
+                                <Panel>
+                                    <PathIcon IsVisible="{Binding !IsPlaying}" Data="{StaticResource Icon.Play}" />
+                                    <PathIcon IsVisible="{Binding IsPlaying}" Data="{StaticResource Icon.Pause}" />
+                                </Panel>
+                            </Button>
+                            <Button Classes="tool" Click="OnNext" ToolTip.Tip="{l:Tr 'Next key or end (End)'}"><PathIcon Data="{StaticResource Icon.StepForward}" /></Button>
+                            <Rectangle Classes="divider" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Spacing="2">
+                            <Button Name="AddKey" Classes="accent" Command="{Binding AddKeyCommand}" Padding="8,3" ToolTip.Tip="{l:Tr 'Add a key at the playhead'}">
+                                <StackPanel Orientation="Horizontal" Spacing="5">
+                                    <PathIcon Data="M 7,0 L 14,7 7,14 0,7 Z" Width="10" Height="10" />
+                                    <TextBlock Text="{l:Tr 'Add Key'}" />
+                                </StackPanel>
+                            </Button>
+                            <Button Classes="tool" Command="{Binding DeleteKeyCommand}" IsEnabled="{Binding CanDeleteKeys}" ToolTip.Tip="{l:Tr 'Delete selected keys'}">
+                                <PathIcon Data="{StaticResource Icon.Delete}" />
+                            </Button>
+                            <ToggleButton Classes="tool autokey" IsChecked="{Binding AutoKey}" ToolTip.Tip="{l:Tr 'Auto Key&#10;Changing an element adds a key at the playhead'}">
+                                <StackPanel Orientation="Horizontal" Spacing="5">
+                                    <Ellipse Width="8" Height="8" Fill="{DynamicResource AppForegroundDim}" />
+                                    <TextBlock Text="{l:Tr 'Auto Key'}" />
+                                </StackPanel>
+                            </ToggleButton>
+                        </StackPanel>
+                        <Button Classes="tool" Command="{Binding AddTriggerCommand}" ToolTip.Tip="{l:Tr 'Add a trigger that plays these transformations'}">
+                            <StackPanel Orientation="Horizontal" Spacing="4"><PathIcon Data="{StaticResource Icon.Trigger}" /><TextBlock Text="{l:Tr 'Add Trigger'}" /></StackPanel>
+                        </Button>
+                        <Button Classes="tool" Content="{l:Tr 'Edit Selection'}" Command="{Binding EditSelectionCommand}" IsVisible="{Binding CanRebind}" />
+                    </WrapPanel>
+                </DockPanel>
+            </Border>
+
+            <!-- These controls belong to the highlighted row. -->
+            <Border DockPanel.Dock="Top" Classes="toolbar" Padding="8,4">
+                <DockPanel>
+                    <Button DockPanel.Dock="Right" Classes="tool" Command="{Binding SaveTransformationCommand}" ToolTip.Tip="{l:Tr 'Save as a transformation'}">
+                        <StackPanel Orientation="Horizontal" Spacing="5">
+                            <PathIcon Data="{StaticResource Icon.Save}" />
+                            <TextBlock Text="{l:Tr 'Save'}" />
+                        </StackPanel>
+                    </Button>
+                    <WrapPanel ItemSpacing="6" LineSpacing="3">
+                        <StackPanel Orientation="Horizontal" Spacing="2">
+                            <ComboBox Name="Transformations" DataContext="{Binding ActiveTrack}" Width="142" SelectionChanged="OnTransformationPicked"
+                                      PlaceholderText="{l:Tr '(new)'}" ToolTip.Tip="{l:Tr 'Transformation'}" />
+                            <Button Classes="tool" Name="Manage" ToolTip.Tip="{l:Tr 'Transformation options'}">
+                                <PathIcon Data="{StaticResource Icon.DotsVertical}" />
+                                <Button.Flyout>
+                                    <MenuFlyout>
+                                        <MenuItem Header="{l:Tr 'New transformation'}" Click="OnNewTransformation" />
+                                        <MenuItem Header="{l:Tr 'Rename'}" Click="OnRename" IsEnabled="{Binding OwnsTransformation}" />
+                                        <Separator />
+                                        <MenuItem Header="{l:Tr 'Clear Timeline'}" Command="{Binding ClearKeysCommand}" />
+                                        <MenuItem Header="{l:Tr 'Remove transformation'}" Click="OnRemoveTransformation" IsEnabled="{Binding OwnsTransformation}" />
+                                    </MenuFlyout>
+                                </Button.Flyout>
+                            </Button>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Spacing="4">
+                            <TextBlock Text="{l:Tr 'End'}" Classes="dim" VerticalAlignment="Center" />
+                            <NumericUpDown Name="EndFrame" Value="{Binding ActiveTrack.TotalFrames, Mode=OneWay, Converter={x:Static c:IntToDecimalConverter.Instance}, FallbackValue=1}"
+                                           FormatString="0" Minimum="1" Width="64" ValueChanged="OnEndChanged" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Spacing="4" IsVisible="{Binding CanEase}">
+                            <TextBlock Text="{l:Tr 'Easing'}" Classes="dim" VerticalAlignment="Center" />
+                            <ComboBox ItemsSource="{x:Static vm:DynamicEditorViewModel.EasePresets}" SelectedItem="{Binding ActiveEase}" Width="98" IsVisible="{Binding ShowEaseCombo}" />
+                            <Button Classes="tool" IsVisible="{Binding ShowSupport}" Content="{l:Tr 'Support'}">
+                                <Button.Flyout>
+                                    <Flyout>
+                                        <StackPanel Spacing="6">
+                                            <TextBlock Text="{l:Tr 'Drag the curve handle in the Scene'}" />
+                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                <TextBlock Text="X" VerticalAlignment="Center" />
+                                                <NumericUpDown Value="{Binding SupportX, Converter={x:Static c:DoubleToDecimalConverter.Instance}}" FormatString="0.###" Width="90" ShowButtonSpinner="False" ToolTip.Tip="{l:Tr 'X (from the previous key)'}" />
+                                                <TextBlock Text="Y" VerticalAlignment="Center" />
+                                                <NumericUpDown Value="{Binding SupportY, Converter={x:Static c:DoubleToDecimalConverter.Instance}}" FormatString="0.###" Width="90" ShowButtonSpinner="False" ToolTip.Tip="{l:Tr 'Y, up is positive (from the previous key)'}" />
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </Flyout>
+                                </Button.Flyout>
+                            </Button>
+                        </StackPanel>
+                    </WrapPanel>
+                </DockPanel>
+            </Border>
+
+            <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+                <ItemsControl ItemsSource="{Binding Tracks}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:DynamicTrack">
+                            <Border Classes="track" Classes.active="{Binding IsActive}">
+                                <Grid ColumnDefinitions="146,*">
+                                    <Border Classes="indicator" Width="3" HorizontalAlignment="Left" />
+                                    <Button Classes="tool" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Margin="4,0,2,0" Click="OnTrack" ToolTip.Tip="{Binding Header}">
+                                        <Grid ColumnDefinitions="*,Auto">
+                                            <StackPanel Spacing="1">
+                                                <TextBlock FontWeight="SemiBold" Text="{Binding Header}" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Classes="dim" FontSize="11" Text="{Binding TransformationName}" TextTrimming="CharacterEllipsis" />
+                                            </StackPanel>
+                                            <Ellipse Grid.Column="1" IsVisible="{Binding IsLocalSave}" Fill="#55ACED" Width="7" Height="7" Margin="4,0,0,0"
+                                                     ToolTip.Tip="{l:Tr 'Saved locally for this session. Use Add Trigger to share the transformation.'}" />
+                                            <Ellipse Grid.Column="1" IsVisible="{Binding IsModified}" Fill="#E49B38" Width="7" Height="7" Margin="4,0,0,0"
+                                                     ToolTip.Tip="{l:Tr 'Unsaved keyframes'}" />
+                                        </Grid>
+                                    </Button>
+                                    <c:DynamicTimeline Grid.Column="1" Track="{Binding}" Editor="{Binding $parent[UserControl].((vm:DynamicEditorViewModel)DataContext)}" Height="48" />
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+        </DockPanel>
+    </Panel>
 </UserControl>

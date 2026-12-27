@@ -808,7 +808,7 @@ public sealed partial class InspectorViewModel : ObservableObject
 
     /// <summary>Opens the Dynamic Editor on this transformation and plays it from the start.</summary>
     [RelayCommand]
-    private void PreviewDynamic(string? name)
+    private async System.Threading.Tasks.Task PreviewDynamic(string? name)
     {
         if (Target is not { SupportsDynamics: true } target || string.IsNullOrEmpty(name))
             return;
@@ -816,11 +816,12 @@ public sealed partial class InspectorViewModel : ObservableObject
             Editor.Select(target);
         Editor.IsDynamicEditorTab = true;
         var dynamics = Editor.Dynamics;
-        dynamics.BindSelection();
-        var track = dynamics.Tracks.FirstOrDefault(t => ReferenceEquals(t.Element, target));
-        if (track == null)
+        if (!await dynamics.TryBindSelectionAsync())
             return;
-        dynamics.SelectTransformation(track, name);
+        var track = dynamics.Tracks.FirstOrDefault(t => ReferenceEquals(t.Element, target));
+        if (track == null || !await dynamics.SwitchAsync(track, name))
+            return;
+        dynamics.ActiveTrack = track;
         dynamics.Frame = 0;
         if (!dynamics.IsPlaying)
             dynamics.TogglePlay();

@@ -8,7 +8,7 @@ namespace Vectorier.ViewModels.Editor;
 public partial class DynamicEditorViewModel
 {
     private sealed record TrackState(int ElementId, List<DynamicKey> Keys, int[] SelectedFrames, int TotalFrames, string Name,
-        bool Modified, DynamicKey Pose);
+        bool Modified, bool Staged, DynamicKey Original, DynamicKey Pose);
 
     private sealed record State(int Frame, List<TrackState> Tracks);
 
@@ -21,7 +21,7 @@ public partial class DynamicEditorViewModel
         if (Tracks.Count == 0)
             return null;
         return new State(Frame, Tracks.Select(t => new TrackState(t.ElementId, t.Keys.Select(k => k.Clone()).ToList(),
-            t.SelectedFrames.ToArray(), t.TotalFrames, t.TransformationName, t.IsModified, Capture(t.Element, 0))).ToList());
+            t.SelectedFrames.ToArray(), t.TotalFrames, t.TransformationName, t.IsModified, t.Staged, t.Original.Clone(), Capture(t.Element, 0))).ToList());
     }
 
     /// <summary>Puts the timelines of an undo step back (on the elements being edited now).</summary>
@@ -41,10 +41,11 @@ public partial class DynamicEditorViewModel
             track.SelectedFrames.Clear();
             track.SelectedFrames.UnionWith(ts.SelectedFrames);
             track.TotalFrames = ts.TotalFrames;
+            track.Original = ts.Original.Clone();
+            track.Staged = ts.Staged;
             track.TransformationName = ts.Name;
-            RefreshNames(track);
             track.IsModified = ts.Modified;
-            Share(track);
+            RefreshNames(track);
             restored.Add((track, ts.Pose));
         }
         int frame = Math.Clamp(s.Frame, 0, MaxEnd);
@@ -109,7 +110,6 @@ public partial class DynamicEditorViewModel
             Upsert(track, now);
             track.Sort();
             track.IsModified = true;
-            Share(track);
             any = true;
         }
         if (!any)

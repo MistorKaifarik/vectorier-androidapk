@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
@@ -29,6 +28,7 @@ public sealed class DynamicKey
 {
     public int Frame;
     public double X, Y, Width, Height, Rotation;
+    internal bool AutoSize;
     public Color Color = Colors.White;
     public Avalonia.Vector? RotationAnchor;
 
@@ -48,11 +48,17 @@ public sealed partial class DynamicTrack : ObservableObject
     public DynamicTrack(SceneElement element)
     {
         Element = element;
-        ElementId = element.Id;
     }
 
     public SceneElement Element { get; set; }
-    public int ElementId { get; }
+    public int ElementId => Element.Id;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsLocalSave))]
+    private bool _staged;
+
+    public bool IsLocalSave => Staged && !IsModified;
+    internal bool HasDraft => IsModified || Staged;
 
     public List<DynamicKey> Keys { get; } = new();
     public HashSet<int> SelectedFrames { get; } = new();
@@ -62,7 +68,9 @@ public sealed partial class DynamicTrack : ObservableObject
     [ObservableProperty] private bool _isActive;
 
     /// <summary>The timeline has changes that are not baked into a transformation yet.</summary>
-    [ObservableProperty] private bool _isModified;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsLocalSave))]
+    private bool _isModified;
 
     public ObservableCollection<string> TransformationNames { get; } = new();
 
@@ -73,11 +81,6 @@ public sealed partial class DynamicTrack : ObservableObject
     public DynamicKey Original { get; set; } = new();
 
     public string Header => Element.DisplayName;
-
-    /// <summary>Raised when keys change (the timeline redraws).</summary>
-    public event Action? KeysChanged;
-
-    public void RaiseKeysChanged() => KeysChanged?.Invoke();
 
     public void Sort() => Keys.Sort((a, b) => a.Frame.CompareTo(b.Frame));
 

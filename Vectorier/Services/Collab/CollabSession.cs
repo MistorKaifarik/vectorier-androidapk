@@ -139,6 +139,8 @@ public sealed partial class CollabSession : ObservableObject
             Editor.InvalidateScene();
         }
         Editor = null;
+        _dynamicReply?.TrySetResult([]);
+        _dynamicReply = null;
         _lastPresence = null;
         _nextCheck = _nextRepair = 0;
         Presence.Clear();
@@ -162,6 +164,38 @@ public sealed partial class CollabSession : ObservableObject
     private long _nextCheck;
     private long _nextRepair;
 
+    private long _dynamicRequest;
+    private TaskCompletionSource<List<long>>? _dynamicReply;
+
+    // Two editors can bind the same hierarchy before the next cursor update.
+    internal async Task<bool?> ConfirmDynamicEditAsync(IEnumerable<long> roots)
+    {
+        var requested = roots.Distinct().ToList();
+        if (requested.Contains(0) || !IsActive || _dynamicReply != null)
+            return null;
+        if (IsHost)
+            return !Presence.Values.Any(p => p.DynamicRoots.Any(requested.Contains));
+
+        var reply = new TaskCompletionSource<List<long>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _dynamicReply = reply;
+        _dynamicRequest++;
+        try
+        {
+            SendPresence();
+            var held = await reply.Task.WaitAsync(TimeSpan.FromSeconds(8));
+            return requested.All(held.Contains);
+        }
+        catch (TimeoutException)
+        {
+            return null;
+        }
+        finally
+        {
+            if (_dynamicReply == reply)
+                _dynamicReply = null;
+        }
+    }
+
     private void SendPresence()
     {
         if (Editor == null || !IsActive)
@@ -175,10 +209,16 @@ public sealed partial class CollabSession : ObservableObject
 
         var center = Editor.ScenePointer ?? Editor.SceneViewCenter;
         var presence = new PresenceMsg(MyId, Math.Round(center.X, 1), Math.Round(center.Y, 1),
-            Editor.Selection.Select(e => e.SyncId).Where(id => id != 0).ToList(), Editor.DynamicEditorRoots());
-        if (_lastPresence is { } last && last.X == presence.X && last.Y == presence.Y
+            Editor.Selection.Select(e => e.SyncId).Where(id => id != 0).ToList(), Editor.DynamicEditorRoots())
+        {
+            DynamicRequest = _dynamicReply == null ? 0 : _dynamicRequest,
+        };
+        if (_lastPresence is { } last && (presence.DynamicRequest == 0 || last.DynamicRequest == presence.DynamicRequest)
+            && last.X == presence.X && last.Y == presence.Y
             && last.Selection.SequenceEqual(presence.Selection) && last.DynamicRoots.SequenceEqual(presence.DynamicRoots))
             return;
+        if (_lastPresence is { DynamicRoots.Count: > 0 } previous && previous.DynamicRoots.Except(presence.DynamicRoots).Any())
+            LevelSync?.Flush();
         _lastPresence = presence;
         if (IsHost)
             BroadcastActive(presence, except: -1);
@@ -402,7 +442,18 @@ public sealed partial class CollabSession : ObservableObject
                     HostPublish(ops.Ops, peer.Id, ops.Batch);
                     break;
                 case (PeerState.Active, PresenceMsg presence):
-                    var fixedPresence = presence with { User = peer.Id };
+                    var roots = presence.DynamicRoots;
+                    if (roots.Count > 0)
+                    {
+                        var taken = Editor!.DynamicEditorRoots().ToHashSet();
+                        foreach (var (user, other) in Presence)
+                            if (user != peer.Id)
+                                taken.UnionWith(other.DynamicRoots);
+                        roots = roots.Where(id => !taken.Contains(id)).ToList();
+                    }
+                    var fixedPresence = presence with { User = peer.Id, DynamicRoots = roots, DynamicRequest = 0 };
+                    if (presence.DynamicRequest != 0)
+                        peer.Connection.Send(fixedPresence with { DynamicRequest = presence.DynamicRequest });
                     OnPresence(fixedPresence);
                     BroadcastActive(fixedPresence, except: peer.Id);
                     break;
@@ -788,6 +839,10 @@ public sealed partial class CollabSession : ObservableObject
                     }
                     _sequence = ops.Sequence;
                     break;
+                case PresenceMsg reply when reply.User == MyId:
+                    if (reply.DynamicRequest == _dynamicRequest)
+                        _dynamicReply?.TrySetResult(reply.DynamicRoots);
+                    break;
                 case PresenceMsg presence when UserById(presence.User) != null:
                     OnPresence(presence);
                     break;
@@ -919,7 +974,7 @@ public sealed partial class CollabSession : ObservableObject
             {
                 editor.StatusText = Loc.T("Editing resumed.");
                 await AppServices.Dialogs.ShowMessageAsync(Loc.T("Live Collaboration"),
-                    Loc.T("The final sync or save did not finish. The session is still open. Check pending edits and transfers, then try again."), MessageKind.Warning);
+                    Loc.T("The session is still open. Check pending transfers and ask everyone to use Add Trigger or discard local animation changes before trying again."), MessageKind.Warning);
             }
         }
     }

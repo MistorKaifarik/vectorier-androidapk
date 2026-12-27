@@ -31,10 +31,16 @@ public sealed partial class DynamicEditorViewModel : ObservableObject
         {
             OnPropertyChanged(nameof(SelectionMatches));
             OnPropertyChanged(nameof(CanBind));
+            OnPropertyChanged(nameof(NothingSelected));
+            OnPropertyChanged(nameof(UnsupportedSelection));
+            OnPropertyChanged(nameof(CanRebind));
             if (_editor.ActiveElement != null && Tracks.FirstOrDefault(t => ReferenceEquals(t.Element, _editor.ActiveElement)) is { } track)
                 ActiveTrack = track;
         };
     }
+
+    private bool IsShared => _editor.Collab.Editor == _editor;
+    internal bool HasDrafts => Tracks.Any(t => t.HasDraft);
 
     public ObservableCollection<DynamicTrack> Tracks { get; } = new();
 
@@ -43,7 +49,7 @@ public sealed partial class DynamicEditorViewModel : ObservableObject
     private DynamicTrack? _activeTrack;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ActiveKey), nameof(HasActiveKey), nameof(ShowEaseCombo), nameof(ShowSupport), nameof(FrameText))]
+    [NotifyPropertyChangedFor(nameof(ActiveKey), nameof(HasActiveKey), nameof(ShowEaseCombo), nameof(ShowSupport))]
     private int _frame;
 
     [ObservableProperty] private bool _isPlaying;
@@ -74,6 +80,14 @@ public sealed partial class DynamicEditorViewModel : ObservableObject
 
     public bool CanBind => _editor.Selection.Any(e => e.SupportsDynamics);
 
+    public bool NothingSelected => _editor.Selection.Count == 0;
+    public bool UnsupportedSelection => !NothingSelected && !CanBind;
+
+    public bool CanRebind => CanBind && !SelectionMatches;
+    public bool OwnsTransformation => ActiveTrack is { Staged: false } track && track.Element.Dynamics.Any(d => N(d.Name) == track.TransformationName);
+    public bool CanDeleteKeys => ActiveTrack is { } track && (track.SelectedFrames.Count > 0 || HasActiveKey);
+    public bool CanEase => ActiveTrack is { Keys.Count: > 1 } track && ActiveKey is { } key && key != track.Keys[0];
+
     public bool SelectionMatches
     {
         get
@@ -84,8 +98,6 @@ public sealed partial class DynamicEditorViewModel : ObservableObject
     }
 
     public int MaxEnd => Tracks.Count == 0 ? 1 : Math.Max(1, Tracks.Max(t => t.TotalFrames));
-
-    public string FrameText => $"/ {MaxEnd}";
 
     public int TrackFrame(DynamicTrack track) => Math.Min(Frame, track.TotalFrames);
 
@@ -142,6 +154,8 @@ public sealed partial class DynamicEditorViewModel : ObservableObject
     partial void OnFrameChanged(int value)
     {
         ApplyFrameToAll();
+        OnPropertyChanged(nameof(CanDeleteKeys));
+        OnPropertyChanged(nameof(CanEase));
         OnPropertyChanged(nameof(ActiveEase));
         OnPropertyChanged(nameof(SupportX));
         OnPropertyChanged(nameof(SupportY));
@@ -151,6 +165,9 @@ public sealed partial class DynamicEditorViewModel : ObservableObject
     {
         if (oldValue != null) oldValue.IsActive = false;
         if (newValue != null) newValue.IsActive = true;
+        OnPropertyChanged(nameof(CanDeleteKeys));
+        OnPropertyChanged(nameof(CanEase));
+        OnPropertyChanged(nameof(OwnsTransformation));
         OnPropertyChanged(nameof(ActiveEase));
         OnPropertyChanged(nameof(SupportX));
         OnPropertyChanged(nameof(SupportY));
@@ -173,7 +190,10 @@ public sealed partial class DynamicEditorViewModel : ObservableObject
     private void RaiseTimeline()
     {
         OnPropertyChanged(nameof(MaxEnd));
-        OnPropertyChanged(nameof(FrameText));
+        OnPropertyChanged(nameof(CanDeleteKeys));
+        OnPropertyChanged(nameof(CanEase));
+        OnPropertyChanged(nameof(CanRebind));
+        OnPropertyChanged(nameof(OwnsTransformation));
         OnPropertyChanged(nameof(ActiveKey));
         OnPropertyChanged(nameof(HasActiveKey));
         OnPropertyChanged(nameof(ShowEaseCombo));
@@ -182,8 +202,6 @@ public sealed partial class DynamicEditorViewModel : ObservableObject
         OnPropertyChanged(nameof(SupportX));
         OnPropertyChanged(nameof(SupportY));
         TimelineChanged?.Invoke();
-        foreach (var t in Tracks)
-            t.RaiseKeysChanged();
     }
 
     /// <summary>
@@ -198,10 +216,7 @@ public sealed partial class DynamicEditorViewModel : ObservableObject
         ApplyFrameToAll();
         RaiseTimeline();
         if (edit)
-        {
-            Share(track);
             _editor.MarkChanged();
-        }
     }
 
     /// <summary>A continuous edit (dragging keys or the support handle) is a single undo step.</summary>

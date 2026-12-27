@@ -96,7 +96,11 @@ public sealed record OpsMsg(List<LevelOp> Ops, long Sequence, int Author, long B
 }
 
 /// <summary>Where someone is looking, what they have selected, and which hierarchies their Dynamic Editor holds.</summary>
-public sealed record PresenceMsg(int User, double X, double Y, List<long> Selection, List<long> DynamicRoots) : CollabMsg;
+public sealed record PresenceMsg(int User, double X, double Y, List<long> Selection, List<long> DynamicRoots) : CollabMsg
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public long DynamicRequest { get; init; }
+}
 
 /// <summary>Host → participants: project files changed (they download the changed ones, delete the removed ones).</summary>
 public sealed record FilesChangedMsg(List<ManifestEntry> Changed, List<string> Removed) : CollabMsg;

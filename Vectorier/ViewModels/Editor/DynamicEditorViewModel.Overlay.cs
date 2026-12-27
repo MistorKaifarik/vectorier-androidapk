@@ -17,9 +17,11 @@ public partial class DynamicEditorViewModel
         var points = new List<Point>();
         if (track.Keys.Count < 2) return points;
         int end = Math.Max(track.Keys[^1].Frame, 1);
-        for (int f = 0; f <= end; f += step)
+        // Keep a long timeline from drawing millions of points per repaint.
+        step = Math.Max(step, 1 + end / 4096);
+        for (long f = 0; f <= end; f += step)
         {
-            var p = Evaluate(track, f);
+            var p = Evaluate(track, (int)f);
             points.Add(new Point(p.X, p.Y));
         }
         var last = Evaluate(track, end);
@@ -70,20 +72,24 @@ public partial class DynamicEditorViewModel
     {
         if (Tracks.Count == 0)
             return;
-        // The trigger plays transformations by name: unsaved timelines are saved (and named) first.
-        if (!await ResolveUnsavedAsync(Loc.T("Add Trigger")) || Tracks.Count == 0)
-            return;
+        StopPreview();
+        _editor.CommitPending();
         var first = Tracks[0].Element;
         var parent = first.Parent;
         // Elements at the same level as the first one decide the content; the trigger goes right above them.
         var level = Tracks.Where(t => ReferenceEquals(t.Element.Parent, parent)).ToList();
-        var siblings = _editor.Document.SiblingsOf(first);
-        int index = level.Select(t => siblings.IndexOf(t.Element)).Where(i => i >= 0).DefaultIfEmpty(-1).Min();
-
+        if (!await ResolveUnsavedAsync(Loc.T("Add Trigger"), level, addingTrigger: true) ||
+            !ReferenceEquals(first, level[0].Element) || !Tracks.Contains(level[0]))
+            return;
         // Only transformations that exist on their element (a timeline never saved has none to play).
-        var names = level.Where(t => t.Element.Dynamics.Any(d => N(d.Name) == N(t.TransformationName)))
+        var names = level.Where(t => t.Staged || t.Element.Dynamics.Any(d => N(d.Name) == N(t.TransformationName)))
             .Select(t => t.TransformationName?.Trim() ?? string.Empty)
             .Where(n => n.Length > 0).Distinct(StringComparer.Ordinal).ToList();
+        if (IsShared && names.Count == 0)
+        {
+            _editor.StatusText = Loc.T("Save a transformation before adding a trigger.");
+            return;
+        }
         // Several transformations: run them one after another, at the same time, or a random few.
         string order = "Straight";
         int randomCount = 1;
@@ -135,12 +141,34 @@ public partial class DynamicEditorViewModel
             "\n    </Actions>" +
             "\n  </Loop>\n";
 
-        var at = first.WorldPosition;
+        if (IsShared && !await ConfirmEditAsync(level))
+            return;
+        if (_editor.CollabPaused || !ReferenceEquals(first, level[0].Element) ||
+            level.Any(t => !Tracks.Contains(t) || !ReferenceEquals(t.Element.Parent, parent) ||
+                IsShared && (t.IsModified || t.Staged && !names.Contains(t.TransformationName))))
+            return;
+        var siblings = _editor.Document.SiblingsOf(first);
+        int index = level.Select(t => siblings.IndexOf(t.Element)).Where(i => i >= 0).DefaultIfEmpty(-1).Min();
+        Point at;
+        if (!IsShared)
+            at = first.WorldPosition;
+        else
+        {
+            using var rest = SuspendPreview();
+            at = first.WorldPosition;
+            if (level[0].Staged && level[0].KeyAt(0) is { } start)
+                at = new Point(at.X + start.X - first.X, at.Y + start.Y - first.Y);
+        }
         var created = await _editor.CreateElementAsync(ElementType.Trigger, new Point(at.X, at.Y), null, null, parent, index);
         if (created is not TriggerElement trigger)
             return;
         trigger.Name = "TriggerTransform";
         trigger.ContentXml = content;
+        if (IsShared)
+        {
+            foreach (var track in level.Where(t => t.Staged))
+                SaveAs(track, track.TransformationName);
+        }
         // The new trigger becomes the only selection and the Scene frames it.
         _editor.Select(trigger);
         _editor.RequestFrame(trigger);

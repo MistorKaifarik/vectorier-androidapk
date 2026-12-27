@@ -23,6 +23,8 @@ public partial class EditorViewModel
     /// <summary>Asks to save unsaved changes. Returns false when the user cancelled.</summary>
     private async Task<bool> ConfirmDiscardAsync()
     {
+        if (!await Dynamics.TryExitAsync())
+            return false;
         CommitPending();
         if (!IsDirty)
             return true;

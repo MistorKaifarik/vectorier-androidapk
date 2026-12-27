@@ -74,8 +74,8 @@ public sealed class ProjectService
         if (name.EndsWith('.'))
             return "The project name cannot end with a dot.";
 
-        if (name is "." or "..")
-            return "This name is not allowed.";
+        if (name.StartsWith('.'))
+            return Loc.T("The project name cannot start with a dot.");
 
         if (string.Equals(name, TemplateName, StringComparison.OrdinalIgnoreCase))
             return $"'{TemplateName}' is reserved for the project template.";
@@ -109,7 +109,11 @@ public sealed class ProjectService
 
         for (int i = 1; ; i++)
         {
-            string candidate = $"{baseName} ({i})";
+            string suffix = $" ({i})";
+            int length = Math.Min(baseName.Length, 100 - suffix.Length);
+            if (length > 0 && char.IsHighSurrogate(baseName[length - 1]))
+                length--;
+            string candidate = baseName[..length] + suffix;
             if (!existing.Contains(candidate))
                 return candidate;
         }

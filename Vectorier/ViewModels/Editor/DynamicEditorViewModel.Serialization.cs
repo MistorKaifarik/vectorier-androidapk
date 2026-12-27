@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Collections.Generic;
 using Avalonia;
 using CommunityToolkit.Mvvm.Input;
 using Vectorier.Models.Scene;
@@ -18,6 +19,7 @@ public partial class DynamicEditorViewModel
         track.TransformationName = name;
         LoadTransformation(track, name);
         track.IsModified = false;
+        RefreshNames(track);
         KeysChanged(track, edit: false);
         // Viewing another transformation is not a change: undo steps from now on start from it.
         _editor.RefreshHistoryBaseline();
@@ -26,6 +28,7 @@ public partial class DynamicEditorViewModel
     /// <summary>Unity LoadFromDynamicTransform: rebuilds keys from a saved transformation, starting from the rest pose.</summary>
     private void LoadTransformation(DynamicTrack track, string name)
     {
+        track.Staged = false;
         track.Keys.Clear();
         track.SelectedFrames.Clear();
         var rest = track.Original.Clone();
@@ -232,13 +235,25 @@ public partial class DynamicEditorViewModel
         ActiveTrack = track;
         string current = N(track.TransformationName);
         bool exists = track.Element.Dynamics.Any(d => N(d.Name) == current) || IsInherited(track, current);
-        string initial = exists ? current : UniqueName(track, "Transform", null);
+        string initial = exists || track.Staged || IsShared && track.IsModified ? current : UniqueName(track, "Transform", null);
         string? name = await AppServices.Dialogs.PromptAsync(Loc.T("Save Transformation"),
             Loc.F("Transformation name for '{0}':", track.Header), initial,
             text => ValidateSaveName(track, text, exists ? current : null), Loc.T("Save"));
-        if (name == null)
+        if (name == null || !Tracks.Contains(track) || _editor.CollabPaused)
             return false;
-        SaveAs(track, name.Trim());
+        if (IsShared)
+        {
+            // Keep the named timeline here until its trigger is actually created.
+            track.TransformationName = name.Trim();
+            track.Staged = true;
+            track.IsModified = false;
+            RefreshNames(track);
+            RaiseTimeline();
+            _editor.MarkChanged();
+            _editor.StatusText = Loc.T("Saved locally for this session. Use Add Trigger to share the transformation.");
+        }
+        else
+            SaveAs(track, name.Trim());
         return true;
     }
 
@@ -257,6 +272,9 @@ public partial class DynamicEditorViewModel
     {
         name = N(name);
         var baked = Bake(track, name);
+        track.Staged = false;
+        if (IsShared)
+            track.Original = (track.KeyAt(0) ?? track.Original).Clone();
         // A transformation of the object's definition (not the instance's own): saved into the definition, in its
         // Object XML, so every instance runs it (as the game does), instead of a second copy on this instance.
         if (IsInherited(track, name) && track.Element is ObjectElement { Reference: { } definition })
@@ -266,6 +284,8 @@ public partial class DynamicEditorViewModel
             track.TransformationName = name;
             RefreshNames(track);
             track.IsModified = false;
+            if (IsShared)
+                Share(track);
             _ = _editor.SaveDefinitionDynamicsAsync(definition);
             RaiseTimeline();
             return;
@@ -287,17 +307,26 @@ public partial class DynamicEditorViewModel
     /// Timelines with changes not baked into a transformation: asks whether to save them (one name prompt per
     /// element, in turn). False when the user cancels.
     /// </summary>
-    private async System.Threading.Tasks.Task<bool> ResolveUnsavedAsync(string title)
+    private async System.Threading.Tasks.Task<bool> ResolveUnsavedAsync(string title, IEnumerable<DynamicTrack>? affected = null, bool addingTrigger = false)
     {
-        var pending = Tracks.Where(t => t.IsModified).ToList();
+        var pending = (affected ?? Tracks).Where(t => t.IsModified || (!addingTrigger && t.Staged)).ToList();
         if (pending.Count == 0)
             return true;
+        if (IsShared && !addingTrigger)
+        {
+            var warning = new ViewModels.Dialogs.MessageDialogViewModel(title,
+                Loc.T("Discard your local animation changes? To share them, cancel and use Save Transformation followed by Add Trigger."), MessageKind.Warning);
+            warning.Buttons.Add(new ViewModels.Dialogs.DialogButton(Loc.T("Discard"), "Discard"));
+            warning.Buttons.Add(new ViewModels.Dialogs.DialogButton(Loc.T("Cancel"), null, isCancel: true));
+            return await AppServices.Dialogs.ShowAsync(warning) is "Discard";
+        }
         string message = pending.Count == 1
             ? Loc.F("The timeline of '{0}' has changes that are not saved into a transformation yet. Save them?", pending[0].Header)
             : Loc.F("{0} timelines have changes that are not saved into a transformation yet. Save them? You will name each transformation in turn.", pending.Count);
         var dialog = new ViewModels.Dialogs.MessageDialogViewModel(title, message, MessageKind.Warning);
         dialog.Buttons.Add(new ViewModels.Dialogs.DialogButton(Loc.T("Save"), "Save", isDefault: true));
-        dialog.Buttons.Add(new ViewModels.Dialogs.DialogButton(Loc.T("Don't Save"), "Discard"));
+        if (!IsShared)
+            dialog.Buttons.Add(new ViewModels.Dialogs.DialogButton(Loc.T("Don't Save"), "Discard"));
         dialog.Buttons.Add(new ViewModels.Dialogs.DialogButton(Loc.T("Cancel"), null, isCancel: true));
         switch (await AppServices.Dialogs.ShowAsync(dialog))
         {
@@ -318,11 +347,21 @@ public partial class DynamicEditorViewModel
     }
 
     [RelayCommand]
-    private void NewTransformation(DynamicTrack? track)
+    private async System.Threading.Tasks.Task NewTransformation(DynamicTrack? track)
     {
         track ??= ActiveTrack;
-        if (track == null) return;
+        StopPreview();
+        if (track == null || !await ResolveUnsavedAsync(Loc.T("New transformation"), new[] { track }) || !Tracks.Contains(track))
+            return;
         string name = UniqueName(track, "NewTransform", null);
+        if (IsShared)
+        {
+            track.TransformationName = name;
+            LoadTransformation(track, name);
+            KeysChanged(track);
+            RefreshNames(track);
+            return;
+        }
         track.Element.Dynamics.Add(new DynamicTransformation { Name = name });
         RefreshNames(track);
         track.TransformationName = name;

@@ -69,6 +69,13 @@ public sealed partial class EditorViewModel
     {
         if (ObjectEdit is not { } session)
             return true;
+        if (!await Dynamics.TryExitAsync())
+        {
+            _switchingTab = true;
+            CenterTab = CenterTab.Object;
+            _switchingTab = false;
+            return false;
+        }
         CommitPending();
         bool save = false;
         if (IsDirty)
@@ -175,7 +182,11 @@ public sealed partial class EditorViewModel
                 CenterTab = CenterTab.Object;
                 return;
             }
-            // Another object: the Object tab stays; the current one is saved and replaced once the new one is ready.
+        }
+        if (!await Dynamics.TryExitAsync())
+            return;
+        if (previous != null)
+        {
             CommitPending();
             if (IsDirty && !await SaveObjectAsync())
                 return;

@@ -108,6 +108,9 @@ public sealed class CollabFileSync : IDisposable
         if (rel.StartsWith("..", StringComparison.Ordinal) || CollabProjectFiles.IsIgnored(rel) || string.Equals(rel, _levelPath, StringComparison.OrdinalIgnoreCase))
             return;
         bool isFolder = Directory.Exists(e.FullPath) || e.ChangeType == WatcherChangeTypes.Deleted && !Path.HasExtension(e.FullPath);
+        // Replacing a level also changes its directory timestamp. The files have their own events.
+        if (isFolder && e.ChangeType == WatcherChangeTypes.Changed)
+            return;
         Dispatcher.UIThread.Post(() =>
         {
             if (_disposed)

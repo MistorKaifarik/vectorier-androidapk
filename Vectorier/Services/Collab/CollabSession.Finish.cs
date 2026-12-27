@@ -65,7 +65,7 @@ public sealed partial class CollabSession
         if (!Connected() || _sequence != sequence || editor.IsDirty || !await ConfirmAsync(revision))
             return false;
         LevelSync.Flush(includeSettings: true);
-        return Connected() && _sequence == sequence && !editor.IsDirty && _files?.IsBusy != true;
+        return !editor.Dynamics.HasDrafts && Connected() && _sequence == sequence && !editor.IsDirty && _files?.IsBusy != true;
     }
 
     private async Task<bool> FinishLocalEditsAsync(EditorViewModel editor, long request = 0)
@@ -88,6 +88,8 @@ public sealed partial class CollabSession
                 {
                     editor.CommitPending();
                     LevelSync!.Flush(includeSettings: true);
+                    if (editor.Dynamics.HasDrafts)
+                        return false;
                     if (_pending.Count == 0)
                         return IsHost || _connection?.IsOpen == true;
                 }
@@ -117,7 +119,7 @@ public sealed partial class CollabSession
             {
                 editor.CommitPending();
                 LevelSync!.Flush(includeSettings: true);
-                if (!_resyncing && _pending.Count == 0 && _files?.IsBusy != true &&
+                if (!editor.Dynamics.HasDrafts && !_resyncing && _pending.Count == 0 && _files?.IsBusy != true &&
                     !editor.IsInGesture && !editor.IsLoading && !editor.IsSavingLevel && DialogService.OpenDialogs.Count == 0)
                 {
                     ready = message.Sequence == _sequence && LevelSync.Checksum() == message.Checksum;
@@ -146,7 +148,7 @@ public sealed partial class CollabSession
         try
         {
             LevelSync!.Flush(includeSettings: true);
-            return _verifiedSequence == _sequence;
+            return !Editor.Dynamics.HasDrafts && _verifiedSequence == _sequence;
         }
         catch (Exception ex)
         {
@@ -162,7 +164,9 @@ public sealed partial class CollabSession
         if (Editor != null)
         {
             Editor.CollabPaused = false;
-            Editor.StatusText = Loc.T("Editing resumed.");
+            Editor.StatusText = Editor.Dynamics.HasDrafts
+                ? Loc.T("Use Add Trigger or discard local animation changes before ending Live Collaboration.")
+                : Loc.T("Editing resumed.");
         }
     }
 }

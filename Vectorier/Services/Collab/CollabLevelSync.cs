@@ -113,6 +113,11 @@ public sealed class CollabLevelSync : IDisposable
         // Dynamic Editor playback / scrubbing poses stay on this computer (sending them flooded the connection).
         if (_applying || Editor.Dynamics.IsPosing)
             return;
+        // A drag on a timeline changes the preview too, even before Auto Key runs.
+        if (property is nameof(SceneElement.X) or nameof(SceneElement.Y) or nameof(SceneElement.Width)
+            or nameof(SceneElement.Height) or nameof(ImageElement.Rotation) or nameof(SceneElement.Color)
+            && Editor.Dynamics.IsTracked(element))
+            return;
         _dirty.Add(element);
         _anyDirty = true;
     }
@@ -701,7 +706,10 @@ public sealed class CollabLevelSync : IDisposable
                                 Detach(tile);
                         }
                         bool expanded = element.IsExpanded;
-                        element.CopyPropertiesFrom(proto);
+                        if (updateKnown && Editor.Dynamics.IsBound)
+                            Editor.Dynamics.ApplySharedProperties(element, proto);
+                        else
+                            element.CopyPropertiesFrom(proto);
                         element.IsExpanded = expanded;
                         var current = element.Parent?.Children ?? Editor.Document.Roots;
                         if (!ReferenceEquals(current, siblings) || SyncedIndex(current, element) != op.Index)

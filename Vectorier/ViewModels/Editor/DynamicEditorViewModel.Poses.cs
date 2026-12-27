@@ -16,6 +16,7 @@ public partial class DynamicEditorViewModel
             Y = e.Y,
             Width = e.Width,
             Height = e.Height,
+            AutoSize = e is ImageElement { AutoSize: true },
             Rotation = e is ImageElement image ? image.Rotation : 0,
             Color = e.SupportsColor ? e.Color : Colors.White,
             SupportX = 0.5,
@@ -43,7 +44,7 @@ public partial class DynamicEditorViewModel
     }
 
     /// <summary>
-    /// The element's shared data changed (keys that may move its rest pose, or its transformations): Live
+    /// The element's saved transformations changed. Live
     /// Collaboration compares it again, at its rest pose. Previewed poses are never sent.
     /// </summary>
     private void Share(DynamicTrack track) => _editor.NotifyElementChanged(track.Element, nameof(SceneElement.Dynamics));
@@ -70,7 +71,10 @@ public partial class DynamicEditorViewModel
                     }
                 }
                 if (e is ImageElement image)
+                {
+                    image.AutoSize = pose.AutoSize;
                     image.Rotation = pose.Rotation;
+                }
                 if (e.SupportsColor)
                     e.Color = pose.Color;
             }

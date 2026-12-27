@@ -6,6 +6,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
+using Avalonia.VisualTree;
 using Vectorier.ViewModels.Editor;
 
 namespace Vectorier.Controls;
@@ -35,6 +36,8 @@ public sealed class DynamicTimeline : Control
     private bool _scrubbing;
     private bool _movingKeys;
     private int _dragStartFrame;
+    private int _dragDelta;
+    private int _pickedFrame;
     private List<(DynamicKey Key, int OriginalFrame)> _moving = new();
 
     static DynamicTimeline()
@@ -46,7 +49,7 @@ public sealed class DynamicTimeline : Control
         {
             if (t.Editor is { } editor)
             {
-                editor.Zoom = Math.Clamp(editor.Zoom * TouchpadInput.MagnifyFactor(e), 0.2, 8);
+                t.ZoomAt(e.GetPosition(t).X, TouchpadInput.MagnifyFactor(e));
                 e.Handled = true;
             }
         });
@@ -64,38 +67,69 @@ public sealed class DynamicTimeline : Control
         set => SetValue(EditorProperty, value);
     }
 
+    private DynamicEditorViewModel? _observed;
+
+    public DynamicTimeline()
+    {
+        AttachedToVisualTree += (_, _) => Observe(Editor);
+        DetachedFromVisualTree += (_, _) =>
+        {
+            FinishDrag();
+            Observe(null);
+        };
+    }
+
+    private void Observe(DynamicEditorViewModel? editor)
+    {
+        if (_observed == editor) return;
+        if (_observed != null)
+        {
+            _observed.TimelineChanged -= InvalidateVisual;
+            _observed.PropertyChanged -= OnEditorChanged;
+        }
+        _observed = editor;
+        if (editor != null)
+        {
+            editor.TimelineChanged += InvalidateVisual;
+            editor.PropertyChanged += OnEditorChanged;
+        }
+        InvalidateVisual();
+    }
+
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
         if (change.Property == TrackProperty)
-        {
-            if (change.OldValue is DynamicTrack old) old.KeysChanged -= InvalidateVisual;
-            if (change.NewValue is DynamicTrack t) t.KeysChanged += InvalidateVisual;
             InvalidateVisual();
-        }
-        else if (change.Property == EditorProperty)
-        {
-            if (change.OldValue is DynamicEditorViewModel old)
-            {
-                old.TimelineChanged -= InvalidateVisual;
-                old.PropertyChanged -= OnEditorChanged;
-            }
-            if (change.NewValue is DynamicEditorViewModel e)
-            {
-                e.TimelineChanged += InvalidateVisual;
-                e.PropertyChanged += OnEditorChanged;
-            }
-            InvalidateVisual();
-        }
+        else if (change.Property == EditorProperty && this.IsAttachedToVisualTree())
+            Observe(Editor);
     }
 
     private void OnEditorChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(DynamicEditorViewModel.Frame) or nameof(DynamicEditorViewModel.Zoom) or nameof(DynamicEditorViewModel.ScrollFrame))
+        {
+            if (e.PropertyName == nameof(DynamicEditorViewModel.Frame) && Editor is { } editor &&
+                Track?.IsActive == true && Bounds.Width > 2 * Inset && !_scrubbing && !_movingKeys)
+            {
+                double left = Scroll;
+                if (editor.Frame < left || editor.Frame > left + VisibleFrames)
+                    editor.ScrollFrame = Math.Max(0, editor.Frame - VisibleFrames * 0.15);
+            }
             InvalidateVisual();
+        }
     }
 
-    private double Ppf => Math.Max(2, 10 * (Editor?.Zoom ?? 1));
+    private void ZoomAt(double x, double factor)
+    {
+        if (Editor is not { } editor) return;
+        double offset = x - Inner.X;
+        double frame = Scroll + offset / Ppf;
+        editor.Zoom = Math.Clamp(editor.Zoom * factor, 0.01, 8);
+        editor.ScrollFrame = Math.Clamp(frame - offset / Ppf, 0, Math.Max(0, editor.MaxEnd - VisibleFrames));
+    }
+
+    private double Ppf => Math.Max(0.1, 10 * (Editor?.Zoom ?? 1));
 
     private Rect Inner => new(Inset, RulerHeight, Math.Max(1, Bounds.Width - Inset * 2), Math.Max(1, Bounds.Height - RulerHeight - 4));
 
@@ -111,7 +145,7 @@ public sealed class DynamicTimeline : Control
         }
     }
 
-    private int FrameAt(double x) => Math.Clamp((int)Math.Round(Scroll + (x - Inner.X) / Ppf), 0, Editor?.MaxEnd ?? 0);
+    private int FrameAt(double x) => (int)Math.Clamp(Math.Round(Scroll + (x - Inner.X) / Ppf), 0, Editor?.MaxEnd ?? 0);
 
     private double XOf(double frame) => Inner.X + (frame - Scroll) * Ppf;
 
@@ -142,16 +176,18 @@ public sealed class DynamicTimeline : Control
             context.FillRectangle(new SolidColorBrush(Color.FromArgb(0x40, 0, 0, 0)), new Rect(x0, inner.Y, inner.Right - x0, inner.Height));
         }
 
-        // Ruler: ten marks across the visible range (numbers under the playhead's tab are left out).
+        // Keep tick marks on whole frames while zooming and scrolling.
         int trackFrame = editor.TrackFrame(track);
         var tabRect = PlayheadTab(XOf(trackFrame), trackFrame, bounds).Inflate(new Thickness(2, 0));
-        const int marks = 10;
-        for (int i = 0; i <= marks; i++)
+        int interval = 1;
+        while (interval * Ppf * 10 < 52)
+            interval *= 10;
+        if (interval * Ppf < 52)
+            interval *= interval * Ppf * 2 >= 52 ? 2 : interval * Ppf * 5 >= 52 ? 5 : 10;
+        for (long frame = (long)Math.Ceiling(scroll / interval) * interval; frame <= Math.Min(editor.MaxEnd, scroll + visible); frame += interval)
         {
-            double t = i / (double)marks;
-            double x = Math.Round(inner.X + t * inner.Width) + 0.5;
+            double x = Math.Round(XOf(frame)) + 0.5;
             context.DrawLine(grid, new Point(x, inner.Y), new Point(x, inner.Bottom));
-            int frame = (int)Math.Round(scroll + visible * t);
             var text = new FormattedText(frame.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture, FlowDirection.LeftToRight, Font, 10, fg);
             var at = new Point(Math.Min(x + 2, bounds.Width - text.Width - 2), 2);
             if (!new Rect(at, new Size(text.Width, text.Height)).Intersects(tabRect))
@@ -165,11 +201,11 @@ public sealed class DynamicTimeline : Control
             if (key.Frame < scroll - 1 || key.Frame > scroll + visible + 1)
                 continue;
             double x = XOf(key.Frame);
-            var r = new Rect(x - 5, rowY - 8, 10, 16);
+            var r = new Rect(x - 4, rowY - 4, 8, 8);
             bool selected = track.SelectedFrames.Contains(key.Frame);
             var color = selected ? Color.FromRgb(0xFF, 0xD9, 0x40) : key.Frame == trackFrame ? Color.FromRgb(0xFF, 0x66, 0x66) : (dark ? Color.FromRgb(0xC8, 0xC8, 0xC8) : Color.FromRgb(0x8A, 0x8A, 0x8A));
-            context.FillRectangle(new SolidColorBrush(color), r);
-            context.DrawRectangle(null, new Pen(new SolidColorBrush(Color.FromArgb(0x80, 0, 0, 0)), 1), r);
+            using (context.PushTransform(Matrix.CreateRotation(Math.PI / 4, r.Center)))
+                context.DrawRectangle(new SolidColorBrush(color), new Pen(Brushes.DimGray, 1), r);
         }
 
         // Playhead (parked on the track's last frame when the master frame is beyond it).
@@ -259,7 +295,7 @@ public sealed class DynamicTimeline : Control
 
         // Key under the pointer? (The playhead's tab in the ruler always scrubs.)
         double rowY = Inner.Y + Inner.Height / 2;
-        var hit = pos.Y <= RulerHeight ? null : track.Keys.LastOrDefault(k => Math.Abs(XOf(k.Frame) - pos.X) <= 6 && Math.Abs(pos.Y - rowY) <= 10);
+        var hit = pos.Y <= RulerHeight ? null : track.Keys.Where(k => Math.Abs(XOf(k.Frame) - pos.X) <= 6 && Math.Abs(pos.Y - rowY) <= 10).MinBy(k => Math.Abs(XOf(k.Frame) - pos.X));
         if (hit != null)
         {
             if (ctrl)
@@ -275,6 +311,14 @@ public sealed class DynamicTimeline : Control
                 track.SelectedFrames.Clear();
                 track.SelectedFrames.Add(hit.Frame);
             }
+            if (!track.SelectedFrames.Contains(hit.Frame))
+            {
+                editor.SetFrame(hit.Frame);
+                InvalidateVisual();
+                return;
+            }
+            _pickedFrame = hit.Frame;
+            _dragDelta = 0;
             _movingKeys = true;
             editor.BeginEdit(); // the drag is one undo step
             _dragStartFrame = FrameAt(pos.X);
@@ -288,6 +332,7 @@ public sealed class DynamicTimeline : Control
         if (!ctrl && !shift)
             track.SelectedFrames.Clear();
         editor.SetFrame(FrameAt(pos.X));
+        InvalidateVisual();
     }
 
     protected override void OnPointerMoved(PointerEventArgs e)
@@ -311,30 +356,20 @@ public sealed class DynamicTimeline : Control
         }
         else if (_movingKeys && _moving.Count > 0)
         {
-            int delta = FrameAt(pos.X) - _dragStartFrame;
+            int delta = Math.Clamp(FrameAt(pos.X) - _dragStartFrame, -_moving.Min(k => k.OriginalFrame),
+                track.TotalFrames - _moving.Max(k => k.OriginalFrame));
+            if (delta == _dragDelta) return;
+            _dragDelta = delta;
             editor.MoveKeys(track, _moving, delta, merge: false);
-            editor.SetFrame(Math.Clamp(FrameAt(pos.X), 0, editor.MaxEnd));
+            editor.SetFrame(_pickedFrame + delta);
         }
     }
 
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {
         base.OnPointerReleased(e);
-        var editor = Editor;
-        var track = Track;
-        if (_movingKeys && editor != null && track != null && _moving.Count > 0)
-        {
-            int delta = FrameAt(e.GetPosition(this).X) - _dragStartFrame;
-            if (delta != 0)
-                editor.MoveKeys(track, _moving, delta, merge: true);
-        }
-        if (_movingKeys)
-            editor?.EndEdit();
-        _scrubbing = false;
-        _movingKeys = false;
-        _moving.Clear();
+        FinishDrag();
         e.Pointer.Capture(null);
-        InvalidateVisual();
     }
 
     protected override void OnPointerExited(PointerEventArgs e)
@@ -351,11 +386,23 @@ public sealed class DynamicTimeline : Control
     protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
     {
         base.OnPointerCaptureLost(e);
-        if (_movingKeys)
-            Editor?.EndEdit();
+        FinishDrag();
+    }
+
+    private void FinishDrag()
+    {
+        if (!_scrubbing && !_movingKeys) return;
         _scrubbing = false;
+        if (_movingKeys && Editor is { } editor)
+        {
+            _movingKeys = false;
+            if (_dragDelta != 0 && Track is { } track && editor.Tracks.Contains(track))
+                editor.MoveKeys(track, _moving, _dragDelta, merge: true);
+            editor.EndEdit();
+        }
         _movingKeys = false;
         _moving.Clear();
+        InvalidateVisual();
     }
 
     protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
@@ -365,7 +412,7 @@ public sealed class DynamicTimeline : Control
         if (editor == null)
             return;
         if ((e.KeyModifiers & KeyModifiers.Control) != 0)
-            editor.Zoom = Math.Clamp(editor.Zoom * Math.Pow(1.2, e.Delta.Y), 0.2, 8);
+            ZoomAt(e.GetPosition(this).X, Math.Pow(1.2, e.Delta.Y));
         else if ((e.KeyModifiers & KeyModifiers.Shift) != 0 || e.Delta.X != 0)
             // Only Shift + wheel (or a horizontal wheel / trackpad swipe) scrolls the timeline; a plain wheel is left
             // to the list so many animated elements can be scrolled through.

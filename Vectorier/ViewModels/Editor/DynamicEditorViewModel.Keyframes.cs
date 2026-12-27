@@ -47,7 +47,7 @@ public partial class DynamicEditorViewModel
         if (advance <= 0)
             return;
         _carry -= advance;
-        int next = Frame + advance;
+        long next = (long)Frame + advance;
         if (next >= MaxEnd)
         {
             Frame = MaxEnd;
@@ -55,7 +55,7 @@ public partial class DynamicEditorViewModel
         }
         else
         {
-            Frame = next;
+            Frame = (int)next;
         }
         TimelineChanged?.Invoke();
     }
@@ -66,14 +66,27 @@ public partial class DynamicEditorViewModel
     {
         if (!int.TryParse(deltaText, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int delta)) return;
         StopPreview();
-        Frame = Math.Clamp(Frame + delta, 0, MaxEnd);
+        Frame = (int)Math.Clamp((long)Frame + delta, 0, MaxEnd);
         TimelineChanged?.Invoke();
     }
 
     public void SetFrame(int frame)
     {
         Frame = Math.Clamp(frame, 0, MaxEnd);
+        OnPropertyChanged(nameof(CanDeleteKeys));
         TimelineChanged?.Invoke();
+    }
+
+    public void JumpKey(bool forward)
+    {
+        if (ActiveTrack is not { } track) return;
+        StopPreview();
+        var key = forward ? track.Keys.FirstOrDefault(k => k.Frame > Frame)
+                          : track.Keys.LastOrDefault(k => k.Frame < Frame);
+        track.SelectedFrames.Clear();
+        if (key != null)
+            track.SelectedFrames.Add(key.Frame);
+        SetFrame(key?.Frame ?? (forward ? track.TotalFrames : 0));
     }
 
     // ================= KEYFRAMES ================= //
@@ -107,6 +120,7 @@ public partial class DynamicEditorViewModel
         track ??= ActiveTrack;
         if (track == null) return;
         ActiveTrack = track;
+        StopPreview();
         var existing = track.KeyAt(TrackFrame(track));
         var key = Capture(track.Element, TrackFrame(track));
         if (existing != null)
@@ -116,6 +130,8 @@ public partial class DynamicEditorViewModel
             key.SupportY = existing.SupportY;
         }
         Upsert(track, key);
+        track.SelectedFrames.Clear();
+        track.SelectedFrames.Add(key.Frame);
         KeysChanged(track);
     }
 
@@ -125,6 +141,8 @@ public partial class DynamicEditorViewModel
         track ??= ActiveTrack;
         if (track == null) return;
         ActiveTrack = track;
+        if (!CanDeleteKeys) return;
+        StopPreview();
         if (track.SelectedFrames.Count > 0)
         {
             track.Keys.RemoveAll(k => track.SelectedFrames.Contains(k.Frame));
@@ -194,6 +212,7 @@ public partial class DynamicEditorViewModel
         var keys = track.Keys.Where(k => frames.Contains(k.Frame)).OrderBy(k => k.Frame).ToList();
         if (keys.Count == 0) return;
         var copies = keys.Select(k => (k.Frame - keys[0].Frame, k.Clone())).ToList();
+        if ((long)keys[^1].Frame + DuplicateGap + copies[^1].Item1 > int.MaxValue) return;
         int start = keys[^1].Frame + DuplicateGap;
         PlaceKeys(track, copies, start);
         SetFrame(start);
@@ -205,8 +224,11 @@ public partial class DynamicEditorViewModel
     /// <summary>Puts keys (frame offsets from <paramref name="at"/>) on the track, lengthening it if they go past its end.</summary>
     private void PlaceKeys(DynamicTrack track, IReadOnlyList<(int Df, DynamicKey Key)> keys, int at)
     {
+        int span = keys.Max(k => k.Df);
+        if (at > int.MaxValue - span) return;
+        StopPreview();
         track.SelectedFrames.Clear();
-        int last = at + keys.Max(k => k.Df);
+        int last = at + span;
         if (last > track.TotalFrames)
             track.TotalFrames = last;
         foreach (var (df, k) in keys)
@@ -232,8 +254,11 @@ public partial class DynamicEditorViewModel
     /// <summary>Moves keys by a frame delta (timeline drag). Moved keys win over stationary ones on the same frame.</summary>
     public void MoveKeys(DynamicTrack track, IReadOnlyList<(DynamicKey Key, int OriginalFrame)> moving, int delta, bool merge)
     {
+        if (moving.Count == 0) return;
+        // Stop the whole selection at the edge so adjacent keys don't collapse into one.
+        delta = Math.Clamp(delta, -moving.Min(m => m.OriginalFrame), track.TotalFrames - moving.Max(m => m.OriginalFrame));
         foreach (var (key, original) in moving)
-            key.Frame = Math.Clamp(original + delta, 0, track.TotalFrames);
+            key.Frame = original + delta;
         track.SelectedFrames.Clear();
         foreach (var (key, _) in moving)
             track.SelectedFrames.Add(key.Frame);
@@ -254,7 +279,10 @@ public partial class DynamicEditorViewModel
 
     public void SetTotalFrames(DynamicTrack track, int total)
     {
-        track.TotalFrames = Math.Max(1, total);
+        StopPreview();
+        total = Math.Max(Math.Max(1, total), track.Keys.LastOrDefault()?.Frame ?? 0);
+        if (total == track.TotalFrames) return;
+        track.TotalFrames = total;
         if (Frame > MaxEnd) Frame = MaxEnd;
         track.IsModified = true;
         RaiseTimeline();
