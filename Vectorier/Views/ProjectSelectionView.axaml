@@ -27,7 +27,7 @@
                         <DockPanel>
                             <TextBlock Text="{l:Tr 'Projects'}" FontWeight="SemiBold" Margin="4,0,0,0" />
                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="2">
-                                <Button Classes="tool" ToolTip.Tip="{l:Tr 'Add Project'}" Command="{Binding AddProjectCommand}">
+                                <Button Classes="tool" IsEnabled="False" ToolTip.Tip="{l:Tr 'Add Project'}" Command="{Binding AddProjectCommand}">
                                     <PathIcon Data="{StaticResource Icon.Plus}" />
                                 </Button>
                                 <Button Classes="tool" ToolTip.Tip="{l:Tr 'Delete Project'}" Command="{Binding DeleteProjectCommand}">
