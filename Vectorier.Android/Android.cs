@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 using Android.App;
 using Android.Content;
@@ -10,6 +11,7 @@ using Android.Runtime;
 using Avalonia;
 using Avalonia.Android;
 using Avalonia.Platform.Storage;
+using Vectorier.Gameplay.Audio;
 using Vectorier.Services;
 using Vectorier.Services.IO;
 using Vectorier.Services.Platform;
@@ -110,8 +112,7 @@ internal sealed class AndroidPlatformServices : IPlatformServices
 
     public void ShowInExplorer(IFileSystem fileSystem, string path) { }
 
-    // The in-editor game is silent in this first version.
-    public global::Vectorier.Gameplay.Audio.IAudioOutput? CreateAudioOutput() => null;
+    public IAudioOutput? CreateAudioOutput() => new AndroidAudioOutput();
 
     public Task PlaySoundAsync(IFileSystem fileSystem, string path, double volume = 1)
     {
@@ -157,5 +158,45 @@ internal sealed class AndroidPlatformServices : IPlatformServices
         _player = null;
         _done?.TrySetResult();
         _done = null;
+    }
+}
+
+// Sound of the test game: pulls samples from the editor's mixer and feeds them to Android.
+internal sealed class AndroidAudioOutput : IAudioOutput
+{
+    private const int BlockFrames = 1024;
+    private AudioTrack? _track;
+    private Thread? _thread;
+    private volatile bool _running;
+
+    public void Start(Mixer mixer)
+    {
+        int minBytes = AudioTrack.GetMinBufferSize(Mixer.SampleRate, ChannelOut.Stereo, Encoding.Pcm16bit);
+        var track = new AudioTrack(global::Android.Media.Stream.Music, Mixer.SampleRate, ChannelOut.Stereo,
+            Encoding.Pcm16bit, Math.Max(minBytes, BlockFrames * 4 * 2), AudioTrackMode.Stream);
+        track.Play();
+        _track = track;
+        _running = true;
+        _thread = new Thread(() =>
+        {
+            var samples = new short[BlockFrames * 2];
+            float[]? scratch = null;
+            while (_running)
+            {
+                mixer.Render(samples, BlockFrames, ref scratch);
+                // Blocks until there is room, which keeps the timing.
+                if (track.Write(samples, 0, samples.Length) < 0)
+                    break;
+            }
+        }) { IsBackground = true, Name = "Game audio" };
+        _thread.Start();
+    }
+
+    public void Dispose()
+    {
+        _running = false;
+        _thread?.Join(500);
+        _track?.Release();
+        _track = null;
     }
 }
