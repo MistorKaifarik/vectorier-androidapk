@@ -359,7 +359,7 @@ internal static class VirtualControls
                     }
                     else if (action == MotionEventActions.Up && !_moved && e.EventTime - _downTime < 300)
                     {
-                        Click(_two ? "Right" : "Left");
+                        VirtualControls.Click(_two ? "Right" : "Left");
                         _lastTap = _two ? 0 : e.EventTime;
                     }
                     _drag = false;
