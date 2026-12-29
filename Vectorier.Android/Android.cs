@@ -45,6 +45,16 @@ public class MainApplication : AvaloniaAndroidApplication<global::Vectorier.App>
         ConfigChanges.KeyboardHidden | ConfigChanges.Navigation | ConfigChanges.Density)]
 public class MainActivity : AvaloniaMainActivity
 {
+    // Interface scale: less than 1 makes everything smaller so more fits on the screen.
+    private const float UiScale = 0.7f;
+
+    protected override void AttachBaseContext(Context? context)
+    {
+        var config = new global::Android.Content.Res.Configuration(context!.Resources!.Configuration);
+        config.DensityDpi = (int)(config.DensityDpi * UiScale);
+        base.AttachBaseContext(context.CreateConfigurationContext(config));
+    }
+
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
