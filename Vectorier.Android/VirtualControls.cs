@@ -53,7 +53,23 @@ internal static class VirtualControls
         _surface = Get(_impl, "View") as View;
         _avalonia = _surface?.Parent as View;
         _mouse = Get(Get(_impl, "PointerHelper"), "_mouseDevice");
-        _surface?.Post(Build);
+        // Full screen: the status bar no longer takes touches near the top edge.
+        if (top.InsetsManager is { } insets)
+            insets.IsSystemBarVisible = false;
+        UseEnglishAndDarkTheme();
+        _surface?.PostDelayed(Build, 300);
+    }
+
+    // Applied once; both can be changed later in the editor's preferences.
+    private static void UseEnglishAndDarkTheme()
+    {
+        var settings = global::Vectorier.Services.AppServices.Platform?.Settings;
+        if (settings == null || settings.Get("AndroidDefaults") != null)
+            return;
+        settings.Set("AndroidDefaults", "1");
+        global::Vectorier.Services.Localization.Loc.SetLanguage("en");
+        settings.Set(global::Vectorier.App.ThemeSettingKey, "Dark");
+        global::Vectorier.App.ApplyTheme("Dark");
     }
 
     private static object? Get(object? target, string name)
@@ -157,12 +173,16 @@ internal static class VirtualControls
         {
             File.WriteAllText(LayoutFile,
                 new JsonObject { ["name"] = "Vectorier", ["elements"] = elements }.ToJsonString());
+            Toast("Saved");
         }
         catch (Exception ex)
         {
-            Console.WriteLine("Controls not saved: " + ex.Message);
+            Toast("Not saved: " + ex.Message);
         }
     }
+
+    private static void Toast(string text) =>
+        global::Android.Widget.Toast.MakeText(_activity, text, global::Android.Widget.ToastLength.Short)?.Show();
 
     private static string Label(string bind) => bind switch
     {
@@ -278,16 +298,19 @@ internal static class VirtualControls
 
     private static void Add(View view, double x, double y, int width, int height)
     {
-        Place(view, (int)(_w * x) - width / 2, (int)(_h * y) - height / 2, width, height);
+        // Kept inside the screen, away from the camera cutout and rounded corners.
+        int left = Math.Clamp((int)(_w * x) - width / 2, (int)(_w * 0.045), Math.Max((int)(_w * 0.045), (int)(_w * 0.97) - width));
+        int top = Math.Clamp((int)(_h * y) - height / 2, (int)(_h * 0.04), Math.Max((int)(_h * 0.04), _h - height));
+        Place(view, left, top, width, height);
         _views.Add(view);
     }
 
     private static void Tool(string label, double x, Action action)
     {
-        int height = (int)(_h * 0.09), width = (int)(_w * 0.065);
+        int height = (int)(_h * 0.1), width = (int)(_w * 0.075);
         var view = Box(label, height, 0.32f);
         view.Click += (_, _) => action();
-        Add(view, x, 0.089, width, height);
+        Add(view, x, 0.91, width, height);
     }
 
     // Removes all buttons and creates them again for the current mode.
@@ -305,21 +328,21 @@ internal static class VirtualControls
 
         if (_editing)
         {
-            Tool("+", 0.40, () => Choose("Новая кнопка", bind =>
+            Tool("+", 0.41, () => Choose("New button", bind =>
             {
                 _items.Add(new Item { Bind = bind, X = 0.5, Y = 0.5 });
                 Rebuild();
             }));
-            Tool("СБРОС", 0.50, () => { _items = Default(); Rebuild(); });
-            Tool("ГОТОВО", 0.60, () => { _editing = false; Save(); Rebuild(); });
+            Tool("RESET", 0.50, () => { _items = Default(); Rebuild(); });
+            Tool("DONE", 0.59, () => { _editing = false; Save(); Rebuild(); });
         }
         else
         {
-            Tool(_hidden ? "КНОПКИ" : "СКРЫТЬ", 0.40, () => { _hidden = !_hidden; Rebuild(); });
+            Tool(_hidden ? "SHOW" : "HIDE", 0.41, () => { _hidden = !_hidden; Rebuild(); });
             if (!_hidden)
             {
-                Tool(_mouseMode ? "МЫШЬ" : "ПАЛЕЦ", 0.50, () => { _mouseMode = !_mouseMode; Rebuild(); });
-                Tool("⚙", 0.60, () => { _editing = true; Rebuild(); });
+                Tool(_mouseMode ? "MOUSE" : "TOUCH", 0.50, () => { _mouseMode = !_mouseMode; Rebuild(); });
+                Tool("⚙", 0.59, () => { _editing = true; Rebuild(); });
             }
         }
 
@@ -332,13 +355,15 @@ internal static class VirtualControls
     {
         bool range = item.Bind.StartsWith("FROM_");
         bool round = item.Bind is "KEY_F11" or "KEY_C" || item.Bind.StartsWith("MOUSE_SCROLL");
-        int height = (int)(_h * (range ? 0.09 : round ? 0.14 : 0.112) * item.Scale);
-        int cell = (int)(_w * 0.04 * item.Scale);
-        int width = range ? cell * 6 : height;
+        int height = (int)(_h * (range ? 0.12 : round ? 0.14 : 0.112) * item.Scale);
+        int cell = (int)(_w * 0.055 * item.Scale);
+        int side = (int)(_w * 0.045 * item.Scale);
+        int width = range ? cell * 5 + side * 2 : height;
 
         if (range && !_editing)
         {
-            // A strip that scrolls left and right.
+            // Arrows flip five keys at a time; the strip can also be swiped.
+            var panel = new global::Android.Widget.LinearLayout(_activity);
             var row = new global::Android.Widget.LinearLayout(_activity);
             var keys = item.Bind == Digits ? "1234567890" : "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
             foreach (char c in keys)
@@ -352,7 +377,18 @@ internal static class VirtualControls
                 HorizontalScrollBarEnabled = false,
             };
             scroll.AddView(row);
-            Add(scroll, item.X, item.Y, width, height);
+
+            void Arrow(string text, int direction)
+            {
+                var arrow = Box(text, height, 0.6f);
+                arrow.Click += (_, _) => scroll.SmoothScrollBy(direction * cell * 5, 0);
+                panel.AddView(arrow, new global::Android.Widget.LinearLayout.LayoutParams(side, height));
+            }
+
+            Arrow("‹", -1);
+            panel.AddView(scroll, new global::Android.Widget.LinearLayout.LayoutParams(cell * 5, height));
+            Arrow("›", 1);
+            Add(panel, item.X, item.Y, width, height);
             return;
         }
 
@@ -417,16 +453,20 @@ internal static class VirtualControls
         Add(view, item.X, item.Y, width, height);
     }
 
+    // A dark system dialog.
+    private static AlertDialog.Builder Dialog() => new(_activity,
+        _activity!.Resources!.GetIdentifier("android:style/Theme.Material.Dialog.Alert", null, null));
+
     private static void Menu(Item item)
     {
-        var options = new[] { "Больше", "Меньше", "Другая клавиша", "Копировать", "Удалить" };
-        new AlertDialog.Builder(_activity).SetTitle(Label(item.Bind))!.SetItems(options, (_, e) =>
+        var options = new[] { "Bigger", "Smaller", "Change key", "Copy", "Delete" };
+        Dialog().SetTitle(Label(item.Bind))!.SetItems(options, (_, e) =>
         {
             switch (e.Which)
             {
                 case 0: item.Scale = Math.Min(item.Scale + 0.15, 2.5); break;
                 case 1: item.Scale = Math.Max(item.Scale - 0.15, 0.5); break;
-                case 2: Choose("Клавиша", bind => { item.Bind = bind; Rebuild(); }); return;
+                case 2: Choose("Key", bind => { item.Bind = bind; Rebuild(); }); return;
                 case 3:
                     _items.Add(new Item { Bind = item.Bind, X = 0.5, Y = 0.5, Scale = item.Scale });
                     break;
@@ -437,7 +477,7 @@ internal static class VirtualControls
     }
 
     private static void Choose(string title, Action<string> chosen) =>
-        new AlertDialog.Builder(_activity).SetTitle(title)!
+        Dialog().SetTitle(title)!
             .SetItems(Bindings, (_, e) => chosen(Bindings[e.Which]))!
             .Show();
 
@@ -480,147 +520,4 @@ internal static class VirtualControls
         var modifiers = Enum.Parse(parameters[5].ParameterType,
             held.Count == 0 ? "None" : string.Join(",", held));
 
-        var position = new APoint(_x / _top.RenderScaling, _y / _top.RenderScaling);
-        ulong time = (ulong)SystemClock.UptimeMillis();
-        var args = wheel != 0
-            ? constructor.Invoke(new object[] { _mouse, time, root, position, new Vector(0, wheel), modifiers })
-            : constructor.Invoke(new object[]
-                { _mouse, time, root, Enum.Parse(parameters[3].ParameterType, type), position, modifiers });
-        input.DynamicInvoke(args);
-    }
-
-    private static void SetMouse(string button, bool down)
-    {
-        SendMouse("Move");
-        if (button == "Left") _left = down;
-        else if (button == "Right") _right = down;
-        else _middle = down;
-        SendMouse(button + (down ? "ButtonDown" : "ButtonUp"));
-    }
-
-    private static void Click(string button)
-    {
-        SetMouse(button, true);
-        SetMouse(button, false);
-    }
-
-    private static void MoveCursor(float dx, float dy)
-    {
-        _x = Math.Clamp(_x + dx, 0, _surface!.Width - 1);
-        _y = Math.Clamp(_y + dy, 0, _surface.Height - 1);
-        SendMouse("Move");
-        _cursor?.Invalidate();
-    }
-
-    // Tap: left click. Two-finger tap: right click. Two fingers moving: wheel.
-    // Tap, then touch again and move: drag.
-    private sealed class TouchPad : View
-    {
-        private float _lastX, _lastY, _startX, _startY, _wheel;
-        private long _downTime, _lastTap;
-        private bool _moved, _two, _drag;
-
-        public TouchPad(Context context) : base(context) { }
-
-        public override bool OnTouchEvent(MotionEvent? e)
-        {
-            if (e == null)
-                return false;
-            var action = e.ActionMasked;
-            int lifted = action == MotionEventActions.PointerUp ? e.ActionIndex : -1;
-            float x = 0, y = 0;
-            int count = 0;
-            for (int i = 0; i < e.PointerCount; i++)
-            {
-                if (i == lifted)
-                    continue;
-                x += e.GetX(i);
-                y += e.GetY(i);
-                count++;
-            }
-            x /= count;
-            y /= count;
-
-            switch (action)
-            {
-                case MotionEventActions.Down:
-                    _startX = x;
-                    _startY = y;
-                    _moved = _two = false;
-                    _wheel = 0;
-                    _downTime = e.EventTime;
-                    _drag = e.EventTime - _lastTap < 300;
-                    if (_drag)
-                        SetMouse("Left", true);
-                    break;
-                case MotionEventActions.PointerDown:
-                    _two = true;
-                    _startX = x;
-                    _startY = y;
-                    if (_drag)
-                        SetMouse("Left", false);
-                    _drag = false;
-                    break;
-                case MotionEventActions.Move:
-                    int slop = ViewConfiguration.Get(Context)!.ScaledTouchSlop;
-                    if (Math.Abs(x - _startX) + Math.Abs(y - _startY) > slop)
-                        _moved = true;
-                    if (!_two)
-                    {
-                        if (_moved)
-                            MoveCursor((x - _lastX) * CursorSpeed, (y - _lastY) * CursorSpeed);
-                    }
-                    else if (_moved && e.PointerCount >= 2)
-                    {
-                        _wheel += y - _lastY;
-                        float step = Height * 0.06f;
-                        for (; _wheel > step; _wheel -= step)
-                            SendMouse("Wheel", 1);
-                        for (; _wheel < -step; _wheel += step)
-                            SendMouse("Wheel", -1);
-                    }
-                    break;
-                case MotionEventActions.Up:
-                case MotionEventActions.Cancel:
-                    if (_drag)
-                    {
-                        SetMouse("Left", false);
-                        _lastTap = 0;
-                    }
-                    else if (action == MotionEventActions.Up && !_moved && e.EventTime - _downTime < 300)
-                    {
-                        VirtualControls.Click(_two ? "Right" : "Left");
-                        _lastTap = _two ? 0 : e.EventTime;
-                    }
-                    _drag = false;
-                    break;
-            }
-            _lastX = x;
-            _lastY = y;
-            return true;
-        }
-    }
-
-    private sealed class CursorView : View
-    {
-        public CursorView(Context context) : base(context) { }
-
-        protected override void OnDraw(global::Android.Graphics.Canvas canvas)
-        {
-            float s = Height * 0.05f;
-            var arrow = new global::Android.Graphics.Path();
-            arrow.MoveTo(_x, _y);
-            arrow.LineTo(_x, _y + s);
-            arrow.LineTo(_x + s * 0.28f, _y + s * 0.75f);
-            arrow.LineTo(_x + s * 0.7f, _y + s * 0.7f);
-            arrow.Close();
-
-            var paint = new Paint(PaintFlags.AntiAlias) { Color = Color.White };
-            canvas.DrawPath(arrow, paint);
-            paint.SetStyle(Paint.Style.Stroke);
-            paint.StrokeWidth = 3;
-            paint.Color = Color.Black;
-            canvas.DrawPath(arrow, paint);
-        }
-    }
-}
+        var position = new APoint(_x / _top.
