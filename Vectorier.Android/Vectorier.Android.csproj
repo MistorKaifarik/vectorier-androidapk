@@ -1,0 +1,48 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-android</TargetFramework>
+    <SupportedOSPlatformVersion>30</SupportedOSPlatformVersion>
+    <Nullable>enable</Nullable>
+    <RootNamespace>VectorierDroid</RootNamespace>
+    <ApplicationId>com.vectorier.android</ApplicationId>
+    <ApplicationVersion>1</ApplicationVersion>
+    <ApplicationDisplayVersion>2.8</ApplicationDisplayVersion>
+    <AndroidPackageFormat>apk</AndroidPackageFormat>
+    <RuntimeIdentifiers>android-arm64</RuntimeIdentifiers>
+    <!-- Speed: compile everything ahead of time instead of while the app runs (needs trimming on). -->
+    <RunAOTCompilation>true</RunAOTCompilation>
+    <AndroidEnableProfiledAot>false</AndroidEnableProfiledAot>
+    <PublishTrimmed>true</PublishTrimmed>
+    <TrimMode>partial</TrimMode>
+    <JsonSerializerIsReflectionEnabledByDefault>true</JsonSerializerIsReflectionEnabledByDefault>
+    <AndroidEnableSGenConcurrent>true</AndroidEnableSGenConcurrent>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <AndroidResource Include="..\Vectorier\Assets\vectorier.png">
+      <Link>Resources\drawable\icon.png</Link>
+    </AndroidResource>
+    <!-- Start picture: the .png placed next to this file. -->
+    <AndroidResource Include="*.png">
+      <Link>Resources\drawable\splash.png</Link>
+    </AndroidResource>
+  </ItemGroup>
+
+  <!-- Never trimmed: the editor and the touch controls find things in these by reflection. -->
+  <ItemGroup>
+    <TrimmerRootAssembly Include="Vectorier.Core" />
+    <TrimmerRootAssembly Include="Avalonia.Base" />
+    <TrimmerRootAssembly Include="Avalonia.Controls" />
+    <TrimmerRootAssembly Include="Avalonia.Android" />
+    <TrimmerRootAssembly Include="System.Private.Xml" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia.Android" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Vectorier\Vectorier.csproj" />
+  </ItemGroup>
+</Project>
